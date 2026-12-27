@@ -45,6 +45,7 @@ class MainActivity : Activity() {
         val helperPortInput = findViewById<EditText>(R.id.helperPortInput)
         val lanFallbackCheck = findViewById<CheckBox>(R.id.lanFallbackCheck)
         val connectButton = findViewById<Button>(R.id.connectButton)
+        val scanQrButton = findViewById<Button>(R.id.scanQrButton)
         val findButton = findViewById<Button>(R.id.findButton)
         val wakeButton = findViewById<Button>(R.id.wakeButton)
         val statusText = findViewById<TextView>(R.id.statusText)
@@ -233,6 +234,14 @@ class MainActivity : Activity() {
             }
         }
 
+        // QR pairing: scan the code shown by the host, fill the fields and
+        // connect right away. A wrong or old code is rejected by the host the
+        // same way as a wrong typed code (HELLO_REJECT).
+        scanQrButton.setOnClickListener {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(this, QrScanActivity::class.java), REQUEST_QR_SCAN)
+        }
+
         connectButton.setOnClickListener {
             val host = hostInput.text.toString().trim()
             val port = portInput.text.toString().trim().toIntOrNull() ?: 0
@@ -349,8 +358,37 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_QR_SCAN || resultCode != RESULT_OK) return
+        val intent = data ?: return
+        // The scan screen already parsed the text with parseQrPairing().
+        val code = intent.getStringExtra("code") ?: return
+        val hostId = intent.getStringExtra("host_id") ?: return
+        val host = intent.getStringExtra("host") ?: return
+        val port = intent.getIntExtra("port", 0)
+        if (port !in 1..65535) return
+        val helperPort = intent.getIntExtra("helper_port", DEFAULT_HELPER_PORT)
+        val mac = intent.getStringExtra("mac") ?: ""
+        findViewById<EditText>(R.id.hostInput).setText(host)
+        findViewById<EditText>(R.id.portInput).setText(port.toString())
+        findViewById<EditText>(R.id.codeInput).setText(code)
+        findViewById<EditText>(R.id.hostIdInput).setText(hostId)
+        // Replace the saved MAC even when it is empty: a MAC from another
+        // laptop must not stay after a scan.
+        findViewById<EditText>(R.id.macInput).setText(mac)
+        findViewById<EditText>(R.id.helperPortInput).setText(helperPort.toString())
+        val statusText = findViewById<TextView>(R.id.statusText)
+        statusText.text = "QR code scanned. Connecting..."
+        findViewById<Button>(R.id.connectButton).performClick()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+    }
+
+    companion object {
+        private const val REQUEST_QR_SCAN = 42
     }
 
     private fun isOnWifi(): Boolean {

@@ -56,7 +56,9 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 | `test_adaptive.py` | 7 | Quality steps match the presets, one step down on high loss, cooldown blocks a quick second step, high RTT steps down, good link steps up after cooldown, average link holds the step, manual step, a lossy loopback link steps the host fps and bitrate down |
 | `test_wake_helper.py` | 23 | Wake helper (`wake.py`): valid wake starts a stopped host and sends `T_WAKE_ACK` with state started, host already running sends state running without launching, a second wake while the host is still starting sends state starting and does not launch again (then launches after the grace time), each ACK in one session uses a new sequence number (no nonce reuse), wrong code / tampered tag / old or future timestamp dropped without reply, timestamp window edge, retry with the same sealed bytes returns the cached ACK and starts the host once, same nonce with a different plaintext rejected, nonce cache expires after 20 minutes and is bounded to 8192 entries, per-IP rate limit (10 failures in 60 s blocks the IP for 60 s, other IPs still work), rotated code works at once and the old code stops, non-wake and short packets dropped, real UDP loopback request/ACK/retry and silent drop for a bad code, host lock detection, `helper` CLI parser (default port is the saved one), a running helper follows a saved `helper_port` change over real loopback UDP without a restart and the old port stops, explicit-port helper ignores saved changes, helper CLI uses the saved port / explicit port wins / exits 2 when saved port is 0 / rejects a bad port |
 
-Total: 127 tests. One test skips on Windows (the non-Windows injector guard).
+| `test_qr.py` | 9 | Pairing payload text and normalization, bad values rejected, QR matrix size per version, finder and timing patterns, terminal render shape and quiet zone, `pairing --qr` and `--qr-port` output, host `--qr` flag, host `--qr` loopback bind becomes `0.0.0.0` |
+
+Total: 136 tests. One test skips on Windows (the non-Windows injector guard).
 
 ### End-to-end tests over real loopback UDP
 
@@ -67,7 +69,7 @@ Total: 127 tests. One test skips on Windows (the non-Windows injector guard).
 
 ## What the Android JVM tests cover
 
-`android/app/src/test/java/.../ProtocolVectorsTest.kt` (18 tests) against vectors produced by the Python code, `AdaptiveBitrateTest.kt` (5 tests) for the adaptive bitrate step logic, plus `WakeUnitTest.kt` (6 tests) for the beacon parser, MAC check and Wake-on-LAN magic packet (102 bytes: 6 x 0xFF + MAC repeated 16 times). Total 29 JVM tests.
+`android/app/src/test/java/.../ProtocolVectorsTest.kt` (18 tests) against vectors produced by the Python code, `AdaptiveBitrateTest.kt` (5 tests) for the adaptive bitrate step logic, plus `WakeUnitTest.kt` (6 tests) for the beacon parser, MAC check and Wake-on-LAN magic packet (102 bytes: 6 x 0xFF + MAC repeated 16 times), plus `QrUnitTest.kt` (4 tests) for the QR pairing text parser and the pure-Kotlin QR decoder against Python-generated matrices. Total 33 JVM tests.
 
 - PBKDF2 master key, HKDF direction keys (exact hex match)
 - Sealed `HELLO` is **byte-identical** to Python (same key, nonce, tag) -> ChaCha20-Poly1305 construction matches
@@ -107,7 +109,7 @@ rig below.
 
 ## What is NOT tested
 
-1. **Real Android phone**: covered on test devices (Android 14 and Android 12 / MIUI 14, Wi-Fi). Still open: two-finger scroll, the sleep magic packet check (see the wake checklist above), and other vendors' decoders are unknown.
+1. **Real Android phone**: covered on test devices (Android 14 and Android 12 / MIUI 14, Wi-Fi). Still open: two-finger scroll, the sleep magic packet check (see the wake checklist above), the QR scan screen (camera preview rotation in portrait and landscape, scanning from the real screen), and other vendors' decoders are unknown.
 2. **Windows agent**: DXGI capture (`DxgiCapture` via dxcam) ran on Windows
    10 with the reference client: 1366x768 desktop, 599 frames in 10 s
    (59.9 fps), 0 dropped, 0 inputs lost. `dxcam` needs OpenCV, so the

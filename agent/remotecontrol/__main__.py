@@ -26,6 +26,7 @@ from .pairing import (
     set_helper_port,
     sync_pairing,
 )
+from .qr import lan_ipv4, pairing_payload, render_qr
 from .relay import RelayServer
 from .stats import SampleSet
 
@@ -68,6 +69,40 @@ def _parse_hostport(value: str):
     return host, port
 
 
+def _show_pairing_qr(info: dict, address: str, port: int) -> None:
+    """Print the pairing QR code. A bad value prints a short note, not a crash."""
+    try:
+        text = pairing_payload(
+            code=str(info.get("code", "")),
+            host_id=str(info.get("host_id", "")),
+            address=address,
+            port=port,
+            helper_port=int(info.get("helper_port", 47822) or 0),
+            mac=str(info.get("mac", "")),
+        )
+    except ValueError as exc:
+        print(f"[qr] cannot make the QR code: {exc}", flush=True)
+        return
+    print(f"[qr] scan with the phone app: {address}:{port}", flush=True)
+    print(render_qr(text), flush=True)
+
+
+def _qr_bind(bind: str) -> str:
+    """Bind address for a host that prints a QR code. A loopback bind is not
+    reachable from the phone, so listen on all interfaces instead."""
+    if bind in ("", "0.0.0.0") or bind.startswith("127."):
+        return "0.0.0.0"
+    return bind
+
+
+def _qr_address(bind: str) -> str:
+    """Address to put in the QR code: the laptop LAN IP when the host listens
+    on all interfaces, else the specific bind address."""
+    if bind in ("", "0.0.0.0"):
+        return lan_ipv4()
+    return bind
+
+
 def cmd_host(args) -> int:
     if bool(args.relay) != bool(args.room):
         print("[host] use --relay HOST:PORT and --room CODE together", flush=True)
@@ -89,8 +124,9 @@ def cmd_host(args) -> int:
         if lock is None:
             print("[host] another host is already running; exiting", flush=True)
             return 3
+    bind = _qr_bind(args.bind) if getattr(args, "qr", False) else args.bind
     cfg = HostConfig(
-        bind=args.bind,
+        bind=bind,
         port=args.port,
         width=args.width,
         height=args.height,
@@ -111,6 +147,10 @@ def cmd_host(args) -> int:
     host = Host(cfg)
     info = host.pairing_info()
     print("PAIRING", json.dumps(info), flush=True)
+    if getattr(args, "qr", False):
+        if bind != args.bind:
+            print("[host] --qr binds 0.0.0.0 so the phone can reach this laptop", flush=True)
+        _show_pairing_qr(info, _qr_address(bind), host.address[1])
     if pairing_path is not None:
         print(f"[host] saved pairing: {pairing_path}", flush=True)
     if args.no_keep_awake:
@@ -125,7 +165,10 @@ def cmd_host(args) -> int:
         while True:
             time.sleep(1.0)
             if pairing_path is not None and sync_pairing(host, pairing_path):
-                print("PAIRING", json.dumps(host.pairing_info()), flush=True)
+                info = host.pairing_info()
+                print("PAIRING", json.dumps(info), flush=True)
+                if getattr(args, "qr", False):
+                    _show_pairing_qr(info, _qr_address(bind), host.address[1])
             snap = host.stats_snapshot()
             print("[host]", json.dumps(snap), flush=True)
             if end is not None and time.monotonic() >= end:
@@ -196,6 +239,9 @@ def cmd_pairing(args) -> int:
     if wanted_port is not None and not 0 <= wanted_port <= 65535:
         print("[pairing] --helper-port must be 0..65535 (0 = helper off)", flush=True)
         return 2
+    if args.qr_port is not None and not 1 <= args.qr_port <= 65535:
+        print("[pairing] --qr-port must be 1..65535", flush=True)
+        return 2
     if args.rotate:
         info = rotate_code()
         print("[pairing] new code saved; a running host switches to it within a second")
@@ -219,6 +265,9 @@ def cmd_pairing(args) -> int:
         f"[pairing] MAC {shown['mac']}  helper port {shown['helper_port']}",
         flush=True,
     )
+    if getattr(args, "qr", False):
+        port = args.qr_port or 47800
+        _show_pairing_qr(shown, lan_ipv4(), port)
     return 0
 
 
@@ -318,6 +367,7 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("--no-helper", action="store_true", help="wake helper is off for this run; the beacon shows helper port 0")
     h.add_argument("--relay", default="", help="relay server HOST:PORT (with --room); lets the phone find this host and fall back to the relay")
     h.add_argument("--room", default="", help="relay room code (with --relay), for example a short random string")
+    h.add_argument("--qr", action="store_true", help="print a QR code with the pairing details for the phone app (loopback bind becomes 0.0.0.0)")
     h.add_argument("--duration", type=float, default=0.0, help="seconds; 0 = run until stopped")
     h.set_defaults(func=cmd_host)
 
@@ -325,6 +375,8 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--rotate", action="store_true", help="replace the pairing code and keep the host id")
     pr.add_argument("--helper-port", type=int, default=None, help="save the wake helper port shown to the phone; 0 = helper off (default 47822)")
     pr.add_argument("--no-helper", action="store_true", help="save helper port 0 (wake helper off)")
+    pr.add_argument("--qr", action="store_true", help="print a QR code with the pairing details for the phone app")
+    pr.add_argument("--qr-port", type=int, default=None, help="host UDP port in the QR code (default 47800)")
     pr.set_defaults(func=cmd_pairing)
 
     c = sub.add_parser("client", help="run the phone-side reference client")

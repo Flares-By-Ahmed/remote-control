@@ -130,6 +130,15 @@ and install it on the phone. To build the APK yourself, see
 4. Enter the pairing code and host ID from the host output, then tap
    **Connect**.
 
+   Or scan the pairing QR code instead of typing. Add `--qr` to the `host`
+   command, or run `python -m remotecontrol pairing --qr` on a running host.
+   When the host would bind to loopback only (`127.0.0.1`, the default),
+   `--qr` binds `0.0.0.0` instead so the phone can reach it.
+   The terminal prints the QR code with the laptop LAN address, port, code,
+   host ID, MAC and helper port. In the app, tap **Scan QR code**, point the
+   camera at the code, and the app fills the fields and connects. The QR code
+   contains the pairing code, so show it only on your own screen.
+
 The phone remembers the laptop after the first connection. The next launch
 fills the fields and connects automatically.
 
@@ -158,6 +167,13 @@ port):
 ..\.venv\Scripts\python.exe -m remotecontrol pairing --helper-port 47900
 ```
 
+Print a pairing QR code for the phone app (uses the laptop LAN address and
+host port 47800; `--qr-port N` changes the host port in the code):
+
+```powershell
+..\.venv\Scripts\python.exe -m remotecontrol pairing --qr
+```
+
 Useful host options (see `python -m remotecontrol host --help` for all of
 them):
 
@@ -172,6 +188,7 @@ them):
 | `--no-keep-awake` | off | Do not keep the laptop awake while the host runs. |
 | `--helper-port` | saved value (`47822`) | Wake helper port in the LAN beacon for this run. Overrides the saved `helper_port`; a fixed value does not follow later changes. |
 | `--no-helper` | off | Wake helper is off for this run; the beacon shows helper port `0`. The saved value is not changed. |
+| `--qr` | off | Print the pairing QR code at start and after each code rotation. A loopback bind (`127.0.0.1`, the default) becomes `0.0.0.0` so the phone can reach the host. |
 
 The host binds to `127.0.0.1` by default. Always pass `--bind 0.0.0.0` when
 the phone connects over the network. The included Startup shortcut does this.
@@ -297,7 +314,7 @@ docs/                  architecture, protocol and testing notes
 ## Testing
 
 ```bash
-# Python (127 tests: unit, security and loopback end-to-end)
+# Python (136 tests: unit, security and loopback end-to-end)
 cd agent
 ..\.venv\Scripts\python.exe -m pytest        # Windows
 ../.venv/bin/python -m pytest                # Linux and macOS
@@ -307,7 +324,9 @@ cd android
 ./gradlew testDebugUnitTest
 ```
 
-Each change to the wire protocol needs regenerated test vectors:
+Each change to the wire protocol needs regenerated test vectors
+(`docs/protocol_vectors.json`, `docs/qr_vectors.json` and the two files in
+`android/app/src/test/resources/`):
 
 ```bash
 cd agent

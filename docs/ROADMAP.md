@@ -16,7 +16,7 @@ It is short on purpose. The code and the tests are the source of truth.
 - Run the Windows DXGI capture and SendInput code on real hardware.
 - Time hardware encoders: NVENC, Quick Sync, AMF.
 - Relay: NAT hole punching.
-- Pairing: forward secrecy, a PAKE or QR pairing, and authentication for relay control messages.
+- Pairing: forward secrecy, a PAKE, and authentication for relay control messages. (QR pairing is in 0.7.0.)
 
 ## Good first tasks
 
