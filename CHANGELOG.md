@@ -51,7 +51,7 @@ optional LAN magic packet for sleep and hibernate.
   sleep or hibernate. No new permission.
 - **Beacon discovery** reads the MAC and helper port from the new fields and
   still works with old beacons (`Beacon.kt`).
-- **Idle-aware streaming (`T_IDLE`, 0x18):** after 20 s without input the
+- **Idle-aware streaming (`T_IDLE`, 0x1B):** after 20 s without input the
   Android app sends `IDLE(1)`; the next input sends `IDLE(0)`. Any input packet
   also resumes on the host. The host stops capture and encode while idle and
   resumes at once with a keyframe (`client_idle` in host stats; the stats

@@ -51,7 +51,7 @@ Receiver replay protection: a 4096-packet sliding window rejects duplicate and o
 | 0x15 | STATS | reserved | not used yet |
 | 0x16 | QUALITY | phone -> host | `<u16 fps, u32 bitrate_bps>` (fps 5..120, bitrate 200 kbps..20 Mbps) |
 | 0x17 | HELLO_REJECT | host -> phone | none; plaintext header only (type 0x17, same session as the bad HELLO) |
-| 0x18 | IDLE | phone -> host | `<u8 idle>`: 1 = no input for N seconds, 0 = input is back |
+| 0x1B | IDLE | phone -> host | `<u8 idle>`: 1 = no input for N seconds, 0 = input is back |
 | 0x20 | WAKE | phone -> wake helper | `<u64 unix_time_ns, 16-byte nonce>` (24 bytes) |
 | 0x21 | WAKE_ACK | wake helper -> phone | `<16-byte nonce, u8 state, u8 reserved>` (18 bytes) |
 

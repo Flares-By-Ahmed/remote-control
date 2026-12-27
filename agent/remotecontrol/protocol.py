@@ -38,7 +38,7 @@ T_PONG = 0x14
 T_STATS = 0x15
 T_QUALITY = 0x16  # client -> host: <HI (fps, bitrate bits/s)
 T_HELLO_REJECT = 0x17  # host -> phone: plaintext header only, HELLO did not open
-T_IDLE = 0x18  # phone -> host: <u8 idle> (1 = no input, 0 = input is back)
+T_IDLE = 0x1B  # phone -> host: <u8 idle> (1 = no input, 0 = input is back)
 T_WAKE = 0x20  # phone -> wake helper: <u64 unix_time_ns><16-byte nonce>
 T_WAKE_ACK = 0x21  # wake helper -> phone: <16-byte nonce><u8 state><u8 reserved>
 

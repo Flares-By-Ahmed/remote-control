@@ -67,7 +67,7 @@ const val T_PONG = 0x14
 const val T_STATS = 0x15
 const val T_QUALITY = 0x16
 const val T_HELLO_REJECT = 0x17
-const val T_IDLE = 0x18
+const val T_IDLE = 0x1B
 const val T_WAKE = 0x20
 const val T_WAKE_ACK = 0x21
 
