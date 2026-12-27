@@ -38,10 +38,24 @@ T_PONG = 0x14
 T_STATS = 0x15
 T_QUALITY = 0x16  # client -> host: <HI (fps, bitrate bits/s)
 T_HELLO_REJECT = 0x17  # host -> phone: plaintext header only, HELLO did not open
+T_IDLE = 0x1B  # phone -> host: <u8 idle> (1 = no input, 0 = input is back)
 T_WAKE = 0x20  # phone -> wake helper: <u64 unix_time_ns><16-byte nonce>
 T_WAKE_ACK = 0x21  # wake helper -> phone: <16-byte nonce><u8 state><u8 reserved>
 
 QUALITY_FMT = "<HI"
+IDLE_FMT = "<B"
+
+
+def pack_idle(idle: bool) -> bytes:
+    """T_IDLE payload: 1 when the phone has had no input for N seconds."""
+    return struct.pack(IDLE_FMT, 1 if idle else 0)
+
+
+def unpack_idle(payload: bytes) -> bool:
+    """Return True when a T_IDLE payload says the phone is idle."""
+    if len(payload) != struct.calcsize(IDLE_FMT):
+        raise ProtocolError("bad idle payload size")
+    return struct.unpack(IDLE_FMT, payload)[0] != 0
 
 # Wake payloads
 WAKE_FMT = "<Q16s"

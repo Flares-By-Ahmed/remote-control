@@ -63,6 +63,9 @@ class SessionActivity : Activity() {
     private var port = 47800
     private var code = ""
     private var hostId = ""
+    private var relayHost = ""
+    private var relayPort = 0
+    private var room = ""
     private var destroyed = false
     private var connected = false
     private var reconnectAttempt = 0
@@ -141,12 +144,10 @@ class SessionActivity : Activity() {
         private const val MODE_PINCH = 2
         private const val MODE_PAN = 3
         private const val MODE_SCROLL = 4
+        // FPS values divide the host's 60 Hz video timer, so each preset is
+        // really delivered: 60/3 = 20, 60/2 = 30, 60/1 = 60. The same steps
+        // are used by the adaptive bitrate controller (QUALITY_STEPS).
         private val QUALITY_NAMES = arrayOf("Low", "Med", "High")
-        // Divisors of the host's 60 Hz video timer, so each preset is really
-        // delivered: 60/3 = 20, 60/2 = 30, 60/1 = 60. A 45 fps target would
-        // land on every second tick (30 fps).
-        private val QUALITY_FPS = intArrayOf(20, 30, 60)
-        private val QUALITY_BITRATE = intArrayOf(1_500_000, 2_500_000, 4_000_000)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -170,6 +171,9 @@ class SessionActivity : Activity() {
         port = intent.getIntExtra("port", 47800)
         code = intent.getStringExtra("code") ?: ""
         hostId = intent.getStringExtra("host_id") ?: ""
+        relayHost = intent.getStringExtra("relay_host") ?: ""
+        relayPort = intent.getIntExtra("relay_port", 0)
+        room = intent.getStringExtra("room") ?: ""
 
         // Keep the video centred and letterboxed to the desktop aspect ratio.
         videoContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitVideo() }
@@ -272,7 +276,7 @@ class SessionActivity : Activity() {
         qualityButton?.setOnClickListener {
             qualityIndex = (qualityIndex + 1) % QUALITY_NAMES.size
             updateQualityLabel()
-            if (connected) session.sendQuality(QUALITY_FPS[qualityIndex], QUALITY_BITRATE[qualityIndex])
+            if (connected) session.setManualQuality(qualityIndex)
         }
         updateQualityLabel()
 
@@ -336,7 +340,7 @@ class SessionActivity : Activity() {
                     fitVideo()
                 }
                 // Apply the chosen quality preset to the new session.
-                session.sendQuality(QUALITY_FPS[qualityIndex], QUALITY_BITRATE[qualityIndex])
+                session.setManualQuality(qualityIndex)
                 statsText.text = "Connected ${width}x${height}@$fps  handshake %.1f ms".format(handshakeMs)
                 showControls()
             }
@@ -375,7 +379,8 @@ class SessionActivity : Activity() {
         }, 1800)
     }
 
-    private fun createSession(): RemoteSession = RemoteSession(host, port, code, hostId, sessionListener)
+    private fun createSession(): RemoteSession =
+        RemoteSession(host, port, code, hostId, sessionListener, relayHost, relayPort, room)
 
     private fun scheduleReconnect(message: String) {
         if (destroyed || pairingRejected || reconnectScheduled) return

@@ -39,6 +39,8 @@ class MainActivity : Activity() {
         val codeInput = findViewById<EditText>(R.id.codeInput)
         val hostIdInput = findViewById<EditText>(R.id.hostIdInput)
         val tailscaleInput = findViewById<EditText>(R.id.tailscaleInput)
+        val relayInput = findViewById<EditText>(R.id.relayInput)
+        val roomInput = findViewById<EditText>(R.id.roomInput)
         val macInput = findViewById<EditText>(R.id.macInput)
         val helperPortInput = findViewById<EditText>(R.id.helperPortInput)
         val lanFallbackCheck = findViewById<CheckBox>(R.id.lanFallbackCheck)
@@ -60,6 +62,8 @@ class MainActivity : Activity() {
             codeInput.setText(saved.code)
             hostIdInput.setText(saved.hostId)
             tailscaleInput.setText(saved.tailscale)
+            relayInput.setText(saved.relay)
+            roomInput.setText(saved.room)
             macInput.setText(saved.mac)
             helperPortInput.setText(saved.helperPort.toString())
             lanFallbackCheck.isChecked = saved.lanFallback
@@ -101,18 +105,43 @@ class MainActivity : Activity() {
                     helperPort = helperPort,
                     tailscale = tailscaleInput.text.toString().trim(),
                     lanFallback = lanFallbackCheck.isChecked,
+                    relay = relayInput.text.toString().trim(),
+                    room = roomInput.text.toString().trim(),
                 )
             )
         }
 
         fun openSession() {
             val port = portInput.text.toString().trim().toIntOrNull() ?: 0
+            // Optional relay fallback: the direct path is tried first.
+            val relayText = relayInput.text.toString().trim()
+            var relayHost = ""
+            var relayPort = 0
+            if (relayText.isNotEmpty()) {
+                val idx = relayText.lastIndexOf(':')
+                if (idx > 0) {
+                    relayHost = relayText.substring(0, idx).trim()
+                    relayPort = relayText.substring(idx + 1).trim().toIntOrNull() ?: 0
+                }
+                if (relayHost.isEmpty() || relayPort !in 1..65535) {
+                    statusText.text = "Relay must be HOST:PORT, for example 203.0.113.5:47801, or leave it empty."
+                    return
+                }
+            }
+            val roomText = roomInput.text.toString().trim()
+            if ((relayHost.isNotEmpty()) != roomText.isNotEmpty()) {
+                statusText.text = "Enter both a relay address and a room code, or leave both empty."
+                return
+            }
             statusText.text = "Opening session..."
             val intent = Intent(this, SessionActivity::class.java).apply {
                 putExtra("host", reachHost())
                 putExtra("port", port)
                 putExtra("code", codeInput.text.toString().trim())
                 putExtra("host_id", hostIdInput.text.toString().trim().lowercase().replace("-", ""))
+                putExtra("relay_host", relayHost)
+                putExtra("relay_port", relayPort)
+                putExtra("room", roomText)
             }
             startActivity(intent)
         }

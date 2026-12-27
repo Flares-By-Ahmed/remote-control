@@ -48,6 +48,7 @@ from .protocol import (
     T_INPUT_ACK,
     T_HELLO_REJECT,
     T_KEYFRAME_REQ,
+    T_IDLE,
     T_PING,
     T_PONG,
     T_QUALITY,
@@ -58,7 +59,9 @@ from .protocol import (
     fragment_frame,
     pack_header,
     unpack_header,
+    unpack_idle,
 )
+from .relay import encode_control, parse_control
 
 # HELLO_ACK payload: width, height, fps, reserved
 HELLO_ACK_FMT = "<HHHB"
@@ -100,6 +103,11 @@ class HostConfig:
     # the saved helper_port (default 47822) and follows changes without a
     # restart; an explicit value stays fixed for this run.
     helper_port: Optional[int] = None
+    # Optional relay server address (host, port) and room code. With both set
+    # the host registers the room every 2 s, so the phone can find it and
+    # fall back to the relay when a direct path does not work.
+    relay_addr: Optional[tuple] = None
+    relay_room: Optional[str] = None
 
 
 class Host:
@@ -132,6 +140,22 @@ class Host:
             if not 0 <= port <= 65535:
                 raise ValueError("helper_port must be 0..65535")
             self.helper_port = port
+
+        # Relay (rendezvous + fallback) and the path of the current session.
+        self.relay_addr: Optional[tuple] = None
+        self.relay_room: Optional[str] = None
+        if self.cfg.relay_addr is not None or self.cfg.relay_room:
+            if self.cfg.relay_addr is None or not self.cfg.relay_room:
+                raise ValueError("relay_addr and relay_room must be set together")
+            relay_host, relay_port = self.cfg.relay_addr
+            self.relay_addr = (socket.gethostbyname(str(relay_host)), int(relay_port))
+            self.relay_room = str(self.cfg.relay_room)
+        self.path: Optional[str] = None
+        self._relay_client_addr: Optional[tuple] = None
+        self._relay_source: Optional[tuple] = None
+        # True while the phone has no input (T_IDLE). The video loop then
+        # stops capturing and encoding until input or T_IDLE(0) comes back.
+        self._idle = False
 
         # Basic online guessing defence: after repeated failed HELLO opens from
         # one address, ignore it for a while. Offline guessing is stopped by
@@ -218,6 +242,10 @@ class Host:
             threading.Thread(target=self._video_loop, name="rc-video", daemon=True),
             threading.Thread(target=self._input_loop, name="rc-input", daemon=True),
         ]
+        if self.relay_addr is not None:
+            self._threads.append(
+                threading.Thread(target=self._relay_loop, name="rc-relay", daemon=True)
+            )
         if self.cfg.lan_beacon:
             self._threads.append(
                 threading.Thread(target=self._advertise_loop, name="rc-beacon", daemon=True)
@@ -257,6 +285,25 @@ class Host:
         except OSError:
             pass
 
+    def _relay_loop(self) -> None:
+        """Register the room with the relay and punch a hole toward the phone.
+
+        The punch packets go from the host's session socket to the phone's
+        public address that the relay reported, so the host's NAT opens a
+        mapping for the direct path. Nothing is sent once a session is up.
+        """
+        assert self.relay_addr is not None and self.relay_room is not None
+        reg = encode_control({"t": "reg", "room": self.relay_room})
+        punch = encode_control({"t": "punch"})
+        while not self._stop.is_set():
+            self._send_to(self.relay_addr, reg)
+            with self._state_lock:
+                has_client = self.client_addr is not None
+                peer = self._relay_client_addr
+            if not has_client and peer is not None:
+                self._send_to(peer, punch)
+            self._stop.wait(2.0)
+
     def stop(self) -> None:
         self._stop.set()
         for t in self._threads:
@@ -288,6 +335,8 @@ class Host:
             self.c2h = None
             self.h2c = None
             self._connected_at = None
+            self.path = None
+            self._idle = False
         with self._keyframe_lock:
             self._keyframe_wanted = True
 
@@ -367,10 +416,13 @@ class Host:
             self._connected_at = time.monotonic()
             self._last_client_packet = self._connected_at
             self._deduper = InputDeduper()
+            self._idle = False
+            self.path = "relay" if self._is_relay_addr(addr) else "direct"
         with self._keyframe_lock:
             self._keyframe_wanted = True
         if self.cfg.verbose:
             print(f"[host] client connected from {addr[0]}:{addr[1]} session={pkt.session:#x}")
+            print(f"[host] path: {self.path}", flush=True)
         self._send_control(
             T_HELLO_ACK,
             struct.pack(HELLO_ACK_FMT, self.width, self.height, self.cfg.fps, 0),
@@ -405,9 +457,50 @@ class Host:
                 if self.cfg.verbose:
                     print(f"[host] datagram error: {exc!r}")
 
+    def _is_relay_addr(self, addr: tuple) -> bool:
+        """True when session packets come through the relay, not directly."""
+        if self.relay_addr is None:
+            return False
+        return addr == self.relay_addr or addr == self._relay_source
+
+    def _on_relay_message(self, msg: dict, addr: tuple) -> None:
+        t = msg.get("t")
+        if t == "punch":
+            return  # hole-punch probe from the phone; no reply needed
+        if self.relay_addr is not None and addr == self.relay_addr:
+            self._relay_source = addr
+        if t == "peer" and "client" in msg:
+            try:
+                ip, port = str(msg["client"][0]), int(msg["client"][1])
+            except (TypeError, ValueError, IndexError, KeyError):
+                return
+            with self._state_lock:
+                self._relay_client_addr = (ip, port)
+
+    def _set_client_idle(self, idle: bool) -> None:
+        """Idle-aware streaming: stop encoding while the phone has no input."""
+        with self._state_lock:
+            if self._idle == idle:
+                return
+            self._idle = idle
+        if not idle:
+            # Resume at once with a keyframe so the phone has a picture again.
+            with self._keyframe_lock:
+                self._keyframe_wanted = True
+        if self.cfg.verbose:
+            print(
+                f"[host] phone {'idle: frames paused' if idle else 'active: frames resumed'}",
+                flush=True,
+            )
+
     def _on_datagram(self, data: bytes, addr: tuple) -> None:
         if len(data) < HEADER_SIZE:
             return
+        if self.relay_addr is not None and data[:1] == b"{":
+            msg = parse_control(data)
+            if msg is not None:
+                self._on_relay_message(msg, addr)
+                return
         pkt = unpack_header(data)
         with self._state_lock:
             known = (
@@ -425,7 +518,16 @@ class Host:
         pkt, payload = chan.open(data)
         self._last_client_packet = time.monotonic()
         t = pkt.type
+        if t == T_IDLE:
+            try:
+                self._set_client_idle(unpack_idle(payload))
+            except ProtocolError:
+                pass
+            return
         if t == T_INPUT:
+            if self._idle:
+                # Input is back: resume at once, even if T_IDLE(0) was lost.
+                self._set_client_idle(False)
             seq, event = decode_input(payload)
             if self._deduper.accept(seq):
                 self._send_control(T_INPUT_ACK, struct.pack("<I", seq))
@@ -539,6 +641,12 @@ class Host:
             if not has_client:
                 time.sleep(0.005)
                 continue
+            if self._idle:
+                # Idle-aware streaming: the phone has no input, so do not
+                # capture or encode. The next input or T_IDLE(0) resumes with
+                # a keyframe.
+                time.sleep(0.005)
+                continue
 
             if self._pending_quality is not None:
                 self._apply_quality(*self._pending_quality)
@@ -617,6 +725,8 @@ class Host:
                 "encoder": self.encoder.name,
                 "quality_fps": self._quality_fps,
                 "target_bitrate": self._bitrate,
+                "client_idle": self._idle,
+                "path": self.path,
             }
 
 

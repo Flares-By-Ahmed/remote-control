@@ -34,6 +34,7 @@ from remotecontrol.protocol import (  # noqa: E402
     SecureChannel,
     WakeChannel,
     fragment_frame,
+    pack_idle,
     pack_wake,
     pack_wake_ack,
 )
@@ -110,6 +111,8 @@ def main() -> int:
         "input_key": inputs["input_key"].hex(),
         "input_text": inputs["input_text"].hex(),
         "input_close": inputs["input_close"].hex(),
+        "idle_idle": pack_idle(True).hex(),
+        "idle_active": pack_idle(False).hex(),
         "video_frame_id": "5",
         "video_data": video_data.hex(),
         "video_fragment_count": str(len(fragments)),

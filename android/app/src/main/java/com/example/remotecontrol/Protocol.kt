@@ -67,6 +67,7 @@ const val T_PONG = 0x14
 const val T_STATS = 0x15
 const val T_QUALITY = 0x16
 const val T_HELLO_REJECT = 0x17
+const val T_IDLE = 0x1B
 const val T_WAKE = 0x20
 const val T_WAKE_ACK = 0x21
 
@@ -76,6 +77,14 @@ const val WAKE_STATE_STARTED = 1
 const val WAKE_STATE_STARTING = 2
 
 const val FRAME_FLAG_KEY = 0x01
+
+/** T_IDLE payload: 1 when the phone has had no input for a while. Mirrors pack_idle. */
+fun packIdle(idle: Boolean): ByteArray = byteArrayOf(if (idle) 1 else 0)
+
+fun unpackIdle(payload: ByteArray): Boolean {
+    if (payload.size != 1) throw ProtocolException("bad idle payload size")
+    return payload[0].toInt() != 0
+}
 
 // Input event types and key codes (X11 keysyms) -- match inputs.py -----------
 const val EV_MOUSE_MOVE = 1

@@ -71,6 +71,25 @@
             android:inputType="textUri"
             android:singleLine="true" />
 
+        <EditText
+            android:id="@+id/relayInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="Relay address HOST:PORT (optional, for fallback)"
+            android:inputType="textUri"
+            android:singleLine="true" />
+
+        <EditText
+            android:id="@+id/roomInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="Relay room code (optional, with the relay)"
+            android:importantForAutofill="no"
+            android:inputType="textNoSuggestions"
+            android:singleLine="true" />
+
         <Button
             android:id="@+id/findButton"
             android:layout_width="match_parent"

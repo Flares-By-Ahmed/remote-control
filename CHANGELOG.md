@@ -51,6 +51,31 @@ optional LAN magic packet for sleep and hibernate.
   sleep or hibernate. No new permission.
 - **Beacon discovery** reads the MAC and helper port from the new fields and
   still works with old beacons (`Beacon.kt`).
+- **Idle-aware streaming (`T_IDLE`, 0x1B):** after 20 s without input the
+  Android app sends `IDLE(1)`; the next input sends `IDLE(0)`. Any input packet
+  also resumes on the host. The host stops capture and encode while idle and
+  resumes at once with a keyframe (`client_idle` in host stats; the stats
+  overlay shows `idle`). Python reference client: `idle_after_s`,
+  `send_idle()`; `pack_idle`/`unpack_idle` in `protocol.py`, `packIdle`/
+  `unpackIdle` in `Protocol.kt`.
+- **Adaptive bitrate:** the phone watches frame loss and ping RTT over 2 s
+  windows and steps fps/bitrate down one step when loss >= 8% or RTT >= 180 ms,
+  and up one step when loss <= 1% and RTT <= 80 ms, with a 6 s cooldown
+  between changes. Steps are the Low/Med/High presets; the request is the
+  existing `T_QUALITY` packet. New `adaptive.py` and `AdaptiveBitrate.kt`
+  (JVM tests in `AdaptiveBitrateTest.kt`). The manual Quality button resets
+  the cooldown.
+- **Direct path first, relay fallback:** host `--relay HOST:PORT --room CODE`
+  registers the room every 2 s and sends hole-punch probes from its session
+  socket to the phone's public address while no session is up. The phone joins
+  the room, tries a direct path for 1.5 s, then falls back to sending the
+  session through the relay. Host prints `[host] path: direct|relay` and shows
+  `path` in stats; the Android stats overlay shows `path direct`/`path relay`
+  and the session log has `RemoteSession: path=...`. Relay address and room
+  fields on the main screen are saved with the pairing. `relay.py` exports
+  `encode_control` and `parse_control`.
+- **Protocol vectors:** `gen_vectors.py` adds the idle payload (`idle_idle`,
+  `idle_active`); the Android parity tests cover it (now 18 tests).
 - **Screenshots in debug builds:** `FLAG_SECURE` now applies only to
   non-debuggable builds (`MainActivity.kt`, `SessionActivity.kt`). Release
   builds still block screenshots and screen recording. README gets a demo
@@ -100,6 +125,17 @@ optional LAN magic packet for sleep and hibernate.
   Tailscale address in a new session (497 frames, 19 touches). The sleep
   magic packet was not exercised on the phone; details are in
   `docs/TESTING.md`.
+
+### Direct/relay path, idle streaming and adaptive bitrate — verified
+
+- Python: full pytest suite passes (127 tests collected, 126 pass + 1 skip on
+  Windows), including `test_path.py` (2), `test_idle.py` (4) and
+  `test_adaptive.py` (7).
+- Protocol vectors regenerated with the idle payload.
+- Android: code and JVM tests updated (18 protocol parity tests, 5 adaptive
+  step tests, 6 beacon tests = 29). **Not built or run here: no JDK is
+  installed on this machine.** Run `cd android && ./gradlew testDebugUnitTest
+  assembleDebug`.
 
 ## 0.6.1 — 2026-12-25
 

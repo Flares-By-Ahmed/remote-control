@@ -27,7 +27,13 @@ from dataclasses import dataclass, field
 from typing import Dict, Optional, Tuple
 
 
-def _is_control(data: bytes) -> Optional[dict]:
+def encode_control(msg: dict) -> bytes:
+    """Encode one relay control message (small JSON datagram)."""
+    return json.dumps(msg).encode("utf-8")
+
+
+def parse_control(data: bytes) -> Optional[dict]:
+    """Return the control message in a datagram, or None for session data."""
     if not data or data[0:1] != b"{":
         return None
     try:
@@ -92,7 +98,7 @@ class RelayServer:
                 continue
             except OSError:
                 break
-            msg = _is_control(data)
+            msg = parse_control(data)
             if msg is not None:
                 self._on_control(msg, addr)
                 continue
@@ -177,7 +183,7 @@ class RelayClient:
                 continue
             if addr != self.relay_addr:
                 continue
-            msg = _is_control(data)
+            msg = parse_control(data)
             if not msg or msg.get("t") != "peer":
                 continue
             for key in ("host", "client"):
