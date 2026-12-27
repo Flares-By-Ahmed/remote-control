@@ -45,9 +45,6 @@ def parse_control(data: bytes) -> Optional[dict]:
     return None
 
 
-_is_control = parse_control
-
-
 @dataclass
 class _Peer:
     host_addr: Tuple[str, int]

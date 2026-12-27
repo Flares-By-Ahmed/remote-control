@@ -108,7 +108,6 @@ class RemoteSession(
     private val idleAfterNs = 20_000_000_000L
     @Volatile
     private var idle = false
-    private var idleSent = 0
     @Volatile
     private var lastInputNs = 0L
     // Adaptive bitrate: step fps/bitrate down on loss or high RTT, up on recovery.
@@ -490,7 +489,6 @@ class RemoteSession(
     private fun sendIdle(value: Boolean) {
         if (!keysReady) return
         idle = value
-        if (value) idleSent += 1
         try {
             sendRaw(c2h.seal(T_IDLE, packIdle(value)))
         } catch (_: Exception) {

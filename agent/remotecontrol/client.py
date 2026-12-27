@@ -272,7 +272,7 @@ class PhoneClient:
         self.sock.sendto(self.c2h.seal(T_IDLE, pack_idle(idle)), self.host_addr)
         if idle and not self.idle:
             self.idle_sent += 1
-        self.idle = bool(idle)
+        self.idle = idle
 
     def _pump_input(self) -> None:
         now = time.monotonic_ns()
