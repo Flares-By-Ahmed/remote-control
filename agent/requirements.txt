@@ -1,4 +1,4 @@
-av>=14
+av>=18.1.1
 cryptography>=43
 numpy>=1.26
 pytest>=8
