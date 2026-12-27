@@ -51,6 +51,7 @@ Receiver replay protection: a 4096-packet sliding window rejects duplicate and o
 | 0x15 | STATS | reserved | not used yet |
 | 0x16 | QUALITY | phone -> host | `<u16 fps, u32 bitrate_bps>` (fps 5..120, bitrate 200 kbps..20 Mbps) |
 | 0x17 | HELLO_REJECT | host -> phone | none; plaintext header only (type 0x17, same session as the bad HELLO) |
+| 0x18 | IDLE | phone -> host | `<u8 idle>`: 1 = no input for N seconds, 0 = input is back |
 | 0x20 | WAKE | phone -> wake helper | `<u64 unix_time_ns, 16-byte nonce>` (24 bytes) |
 | 0x21 | WAKE_ACK | wake helper -> phone | `<16-byte nonce, u8 state, u8 reserved>` (18 bytes) |
 
@@ -106,6 +107,45 @@ Reliability for input:
 - Host applies an event once (dedupe window 256, reorders allowed) and always answers `INPUT_ACK(seq)`.
 - Phone resends the same payload with a new packet seq every 30 ms, up to 6 attempts, then counts it lost.
 - Mouse moves are absolute positions, so a lost move self-heals with the next one. Button and key events are resent.
+
+### Idle (T_IDLE)
+
+The phone tells the host when nobody is using it, so the laptop stops
+capturing and encoding.
+
+- After N seconds without input the phone sends `IDLE` with payload `01`.
+  The Android app uses N = 20 s; the Python reference client uses
+  `idle_after_s` (0 = off).
+- The host stops capture and encode; no video frames go out while idle. Pings,
+  input acks and control packets still work.
+- Any `INPUT` packet or `IDLE` with payload `00` resumes at once: the host
+  forces a keyframe and sends frames again. An input packet resumes even if
+  the `IDLE(0)` packet was lost.
+- Host stats show `client_idle`; the Android stats overlay shows `idle`.
+
+### Quality steps and adaptive bitrate
+
+The quality presets are three fixed steps:
+
+| Step | fps | bitrate |
+|---|---:|---:|
+| Low | 20 | 1.5 Mbps |
+| Medium | 30 | 2.5 Mbps |
+| High | 60 | 4 Mbps |
+
+No new packet type is needed: the phone asks for a step with `QUALITY`
+(0x16), as for the manual presets. The fps values divide the host's 60 Hz
+video timer, so each step is really delivered.
+
+Adaptive rules on the phone side (`adaptive.py`; `AdaptiveBitrate.kt`):
+
+- Measure video frame loss (frames not delivered / expected) and ping RTT
+  over a 2 s window.
+- Bad link: loss >= 8% or RTT >= 180 ms -> ask for one step lower.
+- Good link: loss <= 1% and RTT <= 80 ms -> ask for one step higher.
+- At most one change per 6 s cooldown, and one step at a time. The lowest and
+  highest steps are limits.
+- A manual preset resets the cooldown and starts again from that step.
 
 ### Ping / clock offset
 
@@ -168,6 +208,26 @@ Python reference: `WakeChannel`, `pack_wake`, `unpack_wake`, `pack_wake_ack`, `u
 
 Non-JSON datagrams are forwarded between the paired host and client (fallback path). The session cipher still protects them end to end; the relay cannot read video or input.
 
+Direct path first, relay fallback:
+
+- The host runs with `--relay HOST:PORT --room CODE`. Every 2 s it sends
+  `{"t":"reg","room":CODE}` from its session socket, so the relay knows the
+  host's real UDP port. While there is no session it also sends
+  `{"t":"punch"}` from that socket to the phone's public address (reported by
+  the relay), which opens a mapping on the host's NAT. The phone ignores it.
+- The phone joins the room and learns the host's public address. It sends
+  `HELLO` to the direct target first for `direct_timeout_s` (default 1.5 s);
+  these sends also punch the phone's NAT. If no `HELLO_ACK` arrives in time,
+  it sends `HELLO` through the relay until the handshake timeout. The relay
+  forwards those datagrams to the host, and the host answers through the
+  relay.
+- `{"t":"punch"}` is a hole-punch probe only; the relay treats it as a control
+  message and does not forward it.
+- Chosen path: the host prints `[host] path: direct` or `[host] path: relay`
+  and shows `path` in its stats. The phone stores it in `client.path` and
+  prints `path=...`; the Android stats overlay shows `path direct` or
+  `path relay`.
+
 ## LAN beacon (UDP 47821)
 
 The host broadcasts a plaintext beacon on the LAN every 2 seconds so the app
@@ -209,6 +269,7 @@ overrides the saved value for that run.
 | Header `<BBHIIIHH` | `protocol.py` | `Protocol.kt` |
 | Video meta `<QQHHBBxx` | `protocol.py` | `Protocol.kt` |
 | Input events | `inputs.py` | `Protocol.kt` |
+| Idle payload `<u8>` | `protocol.py` | `Protocol.kt` |
 | Key codes (X11 keysyms) | `inputs.py` | `Protocol.kt` |
 
-Verified by `android/app/src/test/java/com/example/remotecontrol/ProtocolVectorsTest.kt` (17 JVM tests) against vectors from `agent/tools/gen_vectors.py`: the Kotlin master key, HKDF session and wake keys, sealed `HELLO` bytes, opened `HELLO_ACK`, reassembled video fragments, all input encoders, and the wake packets (a byte-identical sealed `T_WAKE` / `T_WAKE_ACK` and the opened Python wake packets) match the Python implementation exactly. Rerun `gen_vectors.py` and the Android tests after any protocol change. What remains unverified is Android framework behavior on a device (MediaCodec, sockets, service).
+Verified by `android/app/src/test/java/com/example/remotecontrol/ProtocolVectorsTest.kt` (18 JVM tests) against vectors from `agent/tools/gen_vectors.py`: the Kotlin master key, HKDF session and wake keys, sealed `HELLO` bytes, opened `HELLO_ACK`, reassembled video fragments, all input encoders, the idle payload, and the wake packets (a byte-identical sealed `T_WAKE` / `T_WAKE_ACK` and the opened Python wake packets) match the Python implementation exactly. Rerun `gen_vectors.py` and the Android tests after any protocol change. What remains unverified is Android framework behavior on a device (MediaCodec, sockets, service).

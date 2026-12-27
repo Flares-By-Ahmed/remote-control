@@ -35,8 +35,9 @@ The host is one UDP socket; a single client session at a time. Video and input s
 | `injector.py` | `RecordingInjector`, `WinSendInput` (ctypes, untested at runtime), `X11Xdotool` (untested) |
 | `host.py` | threads, handshake, video loop, input handling, cursor echo |
 | `client.py` | reference phone: handshake, reassembly, decode, input acks/resends, stats |
-| `relay.py` | rendezvous + fallback forwarding |
+| `relay.py` | rendezvous + fallback forwarding, relay control message helpers |
 | `stats.py` | percentile summaries |
+| `adaptive.py` | client-side quality steps: one step down on loss or high RTT, one step up on recovery |
 | `__main__.py` | CLI: `host`, `client`, `relay`, `helper`, `pairing` |
 | `bench/` | `latency_bench.py` (loopback), `interprocess_demo.py` (two real processes) |
 
@@ -48,6 +49,7 @@ The host is one UDP socket; a single client session at a time. Video and input s
   - `KEYFRAME_REQ` -> set flag, the video loop forces the next frame to IDR
   - `PING` -> `PONG` with host clock
 - **input thread**: pops events and invokes the injector. Keeping OS injection off the net thread stops a slow injector from delaying handshakes or acks. Cursor echo goes back from here.
+- **relay thread** (only with `--relay`): sends `reg` for the room every 2 s and, while there is no session, a hole-punch packet to the phone's public address.
 
 `Host._keyframe_wanted` is a bool guarded by a lock, so a keyframe request never blocks the video loop.
 
@@ -120,6 +122,24 @@ At 1280x720@60 loopback with software encode/decode (two processes, (not include
 
 Decode call alone: 1.96 ms median. Input RTT: 0.55 ms median. So on loopback the pipeline overhead is under 10 ms at 720p60 with a software encoder, which meets the latency target. Real Wi-Fi and internet add more distance and jitter.
 
+### Direct/relay path, adaptive quality and idle
+
+- **Path selection:** with `--relay HOST:PORT --room CODE` the host registers
+  the room every 2 s and punches toward the phone's public address while no
+  session exists. The phone (reference client `relay_addr`/`room`, Android
+  relay fields) joins the room, sends `HELLO` to the host's public address (or
+  the typed address) for `direct_timeout_s` = 1.5 s, and falls back to sending
+  the session through the relay if no `HELLO_ACK` arrives. Session datagrams
+  stay end-to-end encrypted on both paths. The chosen path goes to the host
+  log (`[host] path: ...`), `client.path`, and the Android stats overlay.
+- **Adaptive bitrate:** the phone watches frame loss and ping RTT over 2 s
+  windows and asks for the next quality step with `T_QUALITY`: down when loss
+  >= 8% or RTT >= 180 ms, up when loss <= 1% and RTT <= 80 ms, at most one
+  step per 6 s.
+- **Idle-aware streaming:** the phone sends `T_IDLE(1)` after N seconds
+  without input (Android: 20 s). The host stops capture and encode; any input
+  or `T_IDLE(0)` resumes at once with an IDR.
+
 ## Failure handling
 
 | Failure | Behavior |
@@ -131,8 +151,11 @@ Decode call alone: 1.96 ms median. Input RTT: 0.55 ms median. So on loopback the
 | Decoder error | Decoder recreated, keyframe requested, counted in stats |
 | Phone reconnects | New session `HELLO` replaces the old session; old packets rejected |
 | Client sends `CLOSE` | Host stops its threads (used by tests and clean shutdown) |
-| Relay room missing | Relay sends error; direct connection not attempted yet |
+| Direct path blocked | Phone tries direct first (default 1.5 s), then falls back to the relay; the host logs `path: relay` |
+| Relay room missing | Relay sends an error; the phone keeps retrying the room while the direct path is tried first |
+| Phone idle (no input for N s) | Phone sends `T_IDLE(1)`; host stops capture and encode. Input or `T_IDLE(0)` resumes at once with a keyframe |
+| Link loss or high RTT | Phone's adaptive controller steps fps and bitrate down one at a time (2 s window, 6 s cooldown) and back up on recovery, using `T_QUALITY` |
 
 ## Not in this prototype
 
-Hardware capture/encode, adaptive bitrate, FEC/NACK for video, local cursor drawing and prediction, NAT hole punching, audio, multi-monitor, file transfer. Each is a planned next step.
+Hardware capture/encode, FEC/NACK for video, local cursor drawing and prediction, full NAT traversal beyond a simple direct try, audio, multi-monitor, file transfer. Each is a planned next step.

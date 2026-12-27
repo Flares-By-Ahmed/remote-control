@@ -2,6 +2,7 @@ package com.example.remotecontrol
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -189,6 +190,14 @@ class ProtocolVectorsTest {
         assertEquals(hexString("input_key"), encodeInputKey(10, 0xFF0D, true, 3).toHex())
         assertEquals(hexString("input_text"), encodeInputText(11, "hi").toHex())
         assertEquals(hexString("input_close"), encodeInputClose(12).toHex())
+    }
+
+    @Test
+    fun idlePayloadsMatchPython() {
+        assertEquals(hexString("idle_idle"), packIdle(true).toHex())
+        assertEquals(hexString("idle_active"), packIdle(false).toHex())
+        assertTrue(unpackIdle(packIdle(true)))
+        assertFalse(unpackIdle(packIdle(false)))
     }
 
     @Test

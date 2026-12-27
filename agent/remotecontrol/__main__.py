@@ -57,7 +57,28 @@ def _set_keep_awake(enable: bool) -> bool:
     return bool(ctypes.windll.kernel32.SetThreadExecutionState(flags))
 
 
+def _parse_hostport(value: str):
+    """Parse 'host:port' into (host, port). Raises ValueError on bad input."""
+    host, sep, port_text = value.rpartition(":")
+    if not sep or not host:
+        raise ValueError("expected HOST:PORT")
+    port = int(port_text)
+    if not 1 <= port <= 65535:
+        raise ValueError("port must be 1..65535")
+    return host, port
+
+
 def cmd_host(args) -> int:
+    if bool(args.relay) != bool(args.room):
+        print("[host] use --relay HOST:PORT and --room CODE together", flush=True)
+        return 2
+    relay_addr = None
+    if args.relay:
+        try:
+            relay_addr = _parse_hostport(args.relay)
+        except ValueError as exc:
+            print(f"[host] bad --relay: {exc}", flush=True)
+            return 2
     # Without --code the host uses the saved pairing file: the host id and
     # code stay the same across restarts, and the host stays ready after a
     # client disconnects.
@@ -84,6 +105,8 @@ def cmd_host(args) -> int:
         idle_timeout=0.0 if args.code else 8.0,
         lan_beacon=bool(getattr(args, "lan_beacon", True)),
         helper_port=0 if args.no_helper else args.helper_port,
+        relay_addr=relay_addr,
+        relay_room=args.room or None,
     )
     host = Host(cfg)
     info = host.pairing_info()
@@ -122,18 +145,33 @@ def cmd_host(args) -> int:
 
 
 def cmd_client(args) -> int:
+    if bool(args.relay) != bool(args.room):
+        print("[client] use --relay HOST:PORT and --room CODE together", flush=True)
+        return 2
+    relay_addr = None
+    if args.relay:
+        try:
+            relay_addr = _parse_hostport(args.relay)
+        except ValueError as exc:
+            print(f"[client] bad --relay: {exc}", flush=True)
+            return 2
     client = PhoneClient(
         host=args.host,
         port=args.port,
         code=args.code,
         host_id_hex=args.host_id.replace("-", ""),
+        relay_addr=relay_addr,
+        room=args.room or None,
+        idle_after_s=args.idle_after,
+        adaptive=args.adaptive,
     )
     if not client.connect(timeout_s=3.0):
         print("handshake failed", file=sys.stderr)
         return 2
     print(
         f"connected: screen={client.info.width}x{client.info.height}@{client.info.fps} "
-        f"handshake={client.info.handshake_ms:.1f}ms session={client.session:#x}"
+        f"handshake={client.info.handshake_ms:.1f}ms session={client.session:#x} "
+        f"path={client.path}"
     )
     stats = client.run(duration_s=args.duration, send_inputs=not args.no_input)
     _print_stats(stats)
@@ -278,6 +316,8 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("--no-lan-beacon", dest="lan_beacon", action="store_false", help="disable the LAN beacon")
     h.add_argument("--helper-port", type=int, default=None, help="wake helper port in the LAN beacon; 0 = helper off (default: the saved value, 47822)")
     h.add_argument("--no-helper", action="store_true", help="wake helper is off for this run; the beacon shows helper port 0")
+    h.add_argument("--relay", default="", help="relay server HOST:PORT (with --room); lets the phone find this host and fall back to the relay")
+    h.add_argument("--room", default="", help="relay room code (with --relay), for example a short random string")
     h.add_argument("--duration", type=float, default=0.0, help="seconds; 0 = run until stopped")
     h.set_defaults(func=cmd_host)
 
@@ -294,6 +334,10 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--host-id", required=True, dest="host_id")
     c.add_argument("--duration", type=float, default=6.0)
     c.add_argument("--no-input", action="store_true")
+    c.add_argument("--relay", default="", help="relay server HOST:PORT (with --room); try a direct path first, then fall back to the relay")
+    c.add_argument("--room", default="", help="relay room code (with --relay)")
+    c.add_argument("--adaptive", action="store_true", help="lower fps and bitrate on loss or high RTT, raise them on recovery")
+    c.add_argument("--idle-after", type=float, default=0.0, help="seconds without input before the host pauses frames; 0 = off")
     c.add_argument("--save-frame", default="")
     c.set_defaults(func=cmd_client)
 

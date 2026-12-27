@@ -26,6 +26,8 @@ object PairingStore {
         val helperPort: Int = 47822,
         val tailscale: String = "",
         val lanFallback: Boolean = false,
+        val relay: String = "",
+        val room: String = "",
     )
 
     private const val PREFS = "pairing"
@@ -61,6 +63,8 @@ object PairingStore {
                 put("helperPort", saved.helperPort)
                 put("tailscale", saved.tailscale)
                 put("lanFallback", saved.lanFallback)
+                put("relay", saved.relay)
+                put("room", saved.room)
             }.toString().toByteArray(Charsets.UTF_8)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -100,6 +104,8 @@ object PairingStore {
                 p.optInt("helperPort", 47822),
                 p.optString("tailscale", ""),
                 p.optBoolean("lanFallback", false),
+                p.optString("relay", ""),
+                p.optString("room", ""),
             )
         } catch (_: Exception) {
             null

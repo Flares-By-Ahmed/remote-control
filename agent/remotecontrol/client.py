@@ -16,12 +16,14 @@ from typing import Callable, Dict,List, Optional
 from .crypto import DIR_C2H, DIR_H2C, ReplayError, derive_master_key
 from .encoder import H264Decoder
 from .inputs import InputEvent, encode_input
+from .adaptive import QUALITY_STEPS, AdaptiveBitrate
 from .protocol import (
     DEFAULT_MTU,
     HEADER_SIZE,
     T_CURSOR,
     T_HELLO,
     T_HELLO_ACK,
+    T_IDLE,
     T_INPUT,
     T_INPUT_ACK,
     T_KEYFRAME_REQ,
@@ -33,8 +35,10 @@ from .protocol import (
     FrameReassembler,
     ProtocolError,
     SecureChannel,
+    pack_idle,
     unpack_header,
 )
+from .relay import encode_control, parse_control
 from .stats import SessionStats
 
 HELLO_ACK_FMT = "<HHHB"
@@ -62,18 +66,48 @@ class ClientInfo:
 class PhoneClient:
     def __init__(
         self,
-        host: str,
-        port: int,
-        code: str,
-        host_id_hex: str,
+        host: Optional[str] = None,
+        port: Optional[int] = None,
+        code: str = "",
+        host_id_hex: str = "",
         mtu: int = DEFAULT_MTU,
         bind: str = "0.0.0.0",
         decode: bool = True,
+        relay_addr: Optional[tuple] = None,
+        room: Optional[str] = None,
+        direct_timeout_s: float = 1.5,
+        idle_after_s: float = 0.0,
+        adaptive: bool = False,
     ):
-        self.host_addr = (host, port)
+        # Direct target (host:port) if given; with a relay room the host's
+        # public address can also come from the relay.
+        self.direct_addr: Optional[tuple] = None
+        if host is not None and port is not None:
+            self.direct_addr = (host, int(port))
+        self.host_addr: Optional[tuple] = self.direct_addr
+        self.relay_addr: Optional[tuple] = None
+        if relay_addr is not None:
+            self.relay_addr = (str(relay_addr[0]), int(relay_addr[1]))
+        self.room = room
+        self.direct_timeout_s = direct_timeout_s
+        self.relay_host_addr: Optional[tuple] = None
+        # "direct" or "relay" for the current session.
+        self.path: Optional[str] = None
         self.code = code
         self.host_id = bytes.fromhex(host_id_hex)
         self.mtu = mtu
+        # Idle-aware streaming: after this many seconds without input the
+        # client sends T_IDLE(1); the next input sends T_IDLE(0). 0 = off.
+        self.idle_after_s = idle_after_s
+        self.idle = False
+        self.idle_sent = 0
+        self._last_input_ns = time.monotonic_ns()
+        # Adaptive bitrate: step down on loss or high RTT, up on recovery.
+        self.adaptive: Optional[AdaptiveBitrate] = None
+        if adaptive:
+            self.adaptive = AdaptiveBitrate(start_step=len(QUALITY_STEPS) - 1)
+        self._adapt_received = 0
+        self._adapt_lost = 0
         self.master = derive_master_key(code, self.host_id)
 
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -115,45 +149,130 @@ class PhoneClient:
         self._run_frames = 0
 
     # -- handshake ---------------------------------------------------------
-    def connect(self, timeout_s: float = 2.0) -> bool:
-        t0 = time.monotonic_ns()
-        deadline = time.monotonic() + timeout_s
-        hello = self.c2h.seal(T_HELLO, b"\x01")
+    def _open_hello_ack(self, data: bytes, t0: int) -> bool:
+        try:
+            pkt, payload = self.h2c.open(data)
+        except Exception:
+            return False
+        if pkt.type != T_HELLO_ACK or len(payload) < 7:
+            return False
+        w, h, fps, _ = struct.unpack_from(HELLO_ACK_FMT, payload, 0)
+        self.info = ClientInfo(
+            width=w, height=h, fps=fps,
+            handshake_ms=(time.monotonic_ns() - t0) / 1e6,
+        )
+        self.connected = True
+        self._last_input_ns = time.monotonic_ns()
+        return True
+
+    def _join_relay(self, deadline: float) -> None:
+        """Ask the relay for the host's public address (room rendezvous)."""
+        assert self.relay_addr is not None and self.room
+        join = encode_control({"t": "join", "room": self.room})
         next_send = 0.0
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and self.relay_host_addr is None:
             now = time.monotonic()
             if now >= next_send:
-                self.sock.sendto(hello, self.host_addr)
+                try:
+                    self.sock.sendto(join, self.relay_addr)
+                except OSError:
+                    return
                 next_send = now + 0.15
             try:
                 data, addr = self.sock.recvfrom(65535)
             except socket.timeout:
                 continue
-            if addr[0] != self.host_addr[0] or addr[1] != self.host_addr[1]:
+            except OSError:
                 continue
+            if addr != self.relay_addr:
+                continue
+            msg = parse_control(data)
+            if not msg:
+                continue
+            if msg.get("t") == "peer" and "host" in msg:
+                try:
+                    self.relay_host_addr = (str(msg["host"][0]), int(msg["host"][1]))
+                except (TypeError, ValueError, IndexError, KeyError):
+                    return
+            elif msg.get("t") == "error":
+                return
+
+    def _hello_on_path(self, hello: bytes, target: tuple, t0: int, until: float) -> bool:
+        """Send HELLO to one target until HELLO_ACK or the time runs out."""
+        next_send = 0.0
+        while True:
+            now = time.monotonic()
+            if now >= until:
+                return False
+            if now >= next_send:
+                try:
+                    self.sock.sendto(hello, target)
+                except OSError:
+                    return False
+                next_send = now + 0.15
             try:
-                pkt, payload = self.h2c.open(data)
-            except Exception:
+                data, addr = self.sock.recvfrom(65535)
+            except socket.timeout:
                 continue
-            if pkt.type == T_HELLO_ACK and len(payload) >= 7:
-                w, h, fps, _ = struct.unpack_from(HELLO_ACK_FMT, payload, 0)
-                self.info = ClientInfo(
-                    width=w, height=h, fps=fps,
-                    handshake_ms=(time.monotonic_ns() - t0) / 1e6,
-                )
-                self.connected = True
+            except OSError:
+                return False
+            if addr != target:
+                continue
+            if self._open_hello_ack(data, t0):
+                return True
+
+    def connect(self, timeout_s: float = 2.0) -> bool:
+        """Handshake. Try a direct path first; fall back to the relay.
+
+        With a relay room the phone joins the room to learn the host's public
+        address, then sends HELLO directly (this also punches the NAT) for
+        direct_timeout_s. If no HELLO_ACK arrives, it sends HELLO through the
+        relay until the total timeout. self.path records the chosen path.
+        """
+        t0 = time.monotonic_ns()
+        deadline = time.monotonic() + timeout_s
+        hello = self.c2h.seal(T_HELLO, b"\x01")
+        if self.relay_addr is not None and self.room:
+            self._join_relay(min(deadline, time.monotonic() + 1.0))
+        direct = self.direct_addr or self.relay_host_addr
+        if direct is not None:
+            phase_end = deadline
+            if self.relay_addr is not None:
+                phase_end = min(deadline, time.monotonic() + self.direct_timeout_s)
+            if self._hello_on_path(hello, direct, t0, phase_end):
+                self.host_addr = direct
+                self.path = "direct"
+                return True
+        if self.relay_addr is not None:
+            if self._hello_on_path(hello, self.relay_addr, t0, deadline):
+                self.host_addr = self.relay_addr
+                self.path = "relay"
                 return True
         return False
 
     # -- input -------------------------------------------------------------
     def send_input(self, event: InputEvent) -> int:
+        self._last_input_ns = time.monotonic_ns()
+        if self.idle:
+            # Input is back: tell the host to resume frames before the input.
+            self.send_idle(False)
         self._input_seq += 1
         seq = self._input_seq
         payload = encode_input(seq, event)
         now = time.monotonic_ns()
         self.pending_input[seq] = _PendingInput(payload, now, now)
-        self.sock.sendto(self.c2h.seal(T_INPUT, payload), self.host_addr)
+        if self.host_addr is not None:
+            self.sock.sendto(self.c2h.seal(T_INPUT, payload), self.host_addr)
         return seq
+
+    def send_idle(self, idle: bool) -> None:
+        """Tell the host the phone has no input (idle) or has input again."""
+        if self.host_addr is None:
+            return
+        self.sock.sendto(self.c2h.seal(T_IDLE, pack_idle(idle)), self.host_addr)
+        if idle and not self.idle:
+            self.idle_sent += 1
+        self.idle = bool(idle)
 
     def _pump_input(self) -> None:
         now = time.monotonic_ns()
@@ -172,18 +291,27 @@ class PhoneClient:
 
     def send_ping(self, nonce: int = 0) -> int:
         ts = time.monotonic_ns()
-        self.sock.sendto(self.c2h.seal(T_PING, struct.pack("<QQ", ts, nonce)), self.host_addr)
+        if self.host_addr is not None:
+            self.sock.sendto(self.c2h.seal(T_PING, struct.pack("<QQ", ts, nonce)), self.host_addr)
         return ts
 
     def set_quality(self, fps: int, bitrate: int) -> None:
         """Ask the host for a new video fps and bitrate (bits/s)."""
+        if self.adaptive is not None:
+            for i, step in enumerate(QUALITY_STEPS):
+                if step == (fps, bitrate):
+                    self.adaptive.set_step(i)
+                    break
+        if self.host_addr is None:
+            return
         payload = struct.pack("<HI", fps, bitrate)
         self.sock.sendto(self.c2h.seal(T_QUALITY, payload), self.host_addr)
 
     # -- receive -----------------------------------------------------------
     def _request_keyframe(self) -> None:
         self.keyframe_requests += 1
-        self.sock.sendto(self.c2h.seal(T_KEYFRAME_REQ, b""), self.host_addr)
+        if self.host_addr is not None:
+            self.sock.sendto(self.c2h.seal(T_KEYFRAME_REQ, b""), self.host_addr)
 
     def _on_video(self, pkt, payload: bytes, recv_ns: int) -> None:
         frame = self.reassembler.add(pkt, payload)
@@ -193,11 +321,13 @@ class PhoneClient:
         if self._last_frame_id >= 0 and frame.frame_id > self._last_frame_id + 1:
             lost = frame.frame_id - self._last_frame_id - 1
             self.stats.frames_dropped += lost
+            self._adapt_lost += lost
             if not frame.keyframe:
                 self._request_keyframe()
         elif self._last_frame_id >= 0 and frame.frame_id <= self._last_frame_id:
             return
         self._last_frame_id = frame.frame_id
+        self._adapt_received += 1
         self.stats.net_ms.add((recv_ns - frame.capture_ns) / 1e6)
         self.stats.host_encode_ms.add((frame.encode_ns - frame.capture_ns) / 1e6)
         if frame.keyframe:
@@ -243,6 +373,8 @@ class PhoneClient:
             except OSError:
                 break
             recv_ns = time.monotonic_ns()
+            if self.host_addr is None:
+                continue
             if addr[0] != self.host_addr[0] or addr[1] != self.host_addr[1]:
                 continue
             if len(data) < HEADER_SIZE:
@@ -274,6 +406,28 @@ class PhoneClient:
             elif t == T_STATS:
                 pass
         self._pump_input()
+        self._maybe_send_idle()
+        self._maybe_adapt()
+
+    def _maybe_send_idle(self) -> None:
+        if self.idle_after_s <= 0 or self.idle or not self.connected:
+            return
+        if time.monotonic_ns() - self._last_input_ns >= int(self.idle_after_s * 1e9):
+            self.send_idle(True)
+
+    def _maybe_adapt(self) -> None:
+        if self.adaptive is None or not self.connected:
+            return
+        new = self.adaptive.sample(
+            time.monotonic(),
+            self._adapt_received,
+            self._adapt_lost,
+            self.last_pong_rtt_ms if self.pongs > 0 else None,
+        )
+        self._adapt_received = 0
+        self._adapt_lost = 0
+        if new is not None:
+            self.set_quality(*new)
 
     def run(
         self,

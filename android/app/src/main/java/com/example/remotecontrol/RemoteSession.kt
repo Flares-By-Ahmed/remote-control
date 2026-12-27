@@ -21,6 +21,9 @@ class RemoteSession(
     private val code: String,
     hostIdHex: String,
     private val listener: Listener,
+    relayHost: String = "",
+    relayPort: Int = 0,
+    private val room: String = "",
 ) {
     interface Listener {
         fun onConnected(width: Int, height: Int, fps: Int, handshakeMs: Double)
@@ -33,7 +36,19 @@ class RemoteSession(
     }
 
     private val hostAddress: InetAddress = InetAddress.getByName(host)
-    private val hostSocket = InetSocketAddress(hostAddress, port)
+    private val directSocket = InetSocketAddress(hostAddress, port)
+    // Session target: the host directly, or the relay after a fallback.
+    @Volatile
+    private var targetSocket = directSocket
+    private val relayAddress: InetAddress? =
+        if (relayHost.isNotBlank() && relayPort > 0) InetAddress.getByName(relayHost) else null
+    private val relaySocket: InetSocketAddress? =
+        relayAddress?.let { InetSocketAddress(it, relayPort) }
+    private val useRelay = relaySocket != null && room.isNotBlank()
+    /** "direct" or "relay" once connected; shown in the stats overlay. */
+    @Volatile
+    var path = ""
+        private set
     private val hostId = hexToBytes(hostIdHex)
     private val sessionId: Int = java.security.SecureRandom().nextInt().let { if (it == 0) 1 else it }
     // PBKDF2 (600k rounds) takes seconds on a slow device. Derive the keys
@@ -89,6 +104,18 @@ class RemoteSession(
     private var statsStartNs = System.nanoTime()
     private var statsFrames = 0
     private var lastStatsSentNs = 0L
+    // Idle-aware streaming: no input for 20 s -> T_IDLE(1); next input -> T_IDLE(0).
+    private val idleAfterNs = 20_000_000_000L
+    @Volatile
+    private var idle = false
+    private var idleSent = 0
+    @Volatile
+    private var lastInputNs = 0L
+    // Adaptive bitrate: step fps/bitrate down on loss or high RTT, up on recovery.
+    private val adaptive = AdaptiveBitrate(startStep = QUALITY_STEPS.lastIndex)
+    private val adaptLock = Any()
+    private var adaptReceived = 0
+    private var adaptLost = 0
 
     private class PendingInput(
         val payload: ByteArray,
@@ -147,25 +174,53 @@ class RemoteSession(
         pendingQuality = p
     }
 
+    /** Manual quality preset (0 = Low .. 2 = High). Resets adaptive cooldown. */
+    fun setManualQuality(index: Int) {
+        val i = index.coerceIn(0, QUALITY_STEPS.lastIndex)
+        adaptive.setManual(i, System.nanoTime())
+        sendQuality(QUALITY_STEPS[i].fps, QUALITY_STEPS[i].bitrateBps)
+    }
+
     // Handshake --------------------------------------------------------------
 
     private enum class Handshake { OK, REJECTED, TIMEOUT }
 
-    private fun handshake(): Handshake {
-        val startNs = System.nanoTime()
-        val deadline = startNs + 3_000_000_000L
-        val hello = c2h.seal(T_HELLO, byteArrayOf(1))
+    /** Ask the relay room for the host address; the reply also tells the
+     *  relay our public address so it can forward our HELLO in the fallback. */
+    private fun relayJoin() {
+        val sock = relaySocket ?: return
+        val join = org.json.JSONObject()
+            .put("t", "join").put("room", room).toString().toByteArray(Charsets.UTF_8)
+        try {
+            socket.send(DatagramPacket(join, join.size, sock))
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Send HELLO to one target until HELLO_ACK, HELLO_REJECT or the time ends. */
+    private fun tryPath(
+        hello: ByteArray,
+        target: InetSocketAddress,
+        startNs: Long,
+        untilNs: Long,
+    ): Handshake {
         var nextSend = 0L
         val buf = ByteArray(65535)
         val pkt = DatagramPacket(buf, buf.size)
-        while (System.nanoTime() < deadline) {
+        val isRelay = target == relaySocket
+        while (System.nanoTime() < untilNs) {
             val now = System.nanoTime()
             if (now >= nextSend) {
-                socket.send(DatagramPacket(hello, hello.size, hostSocket))
-                // 1 s between HELLO tries: at most 3 per 3 s attempt. Fast
-                // retries would trip the host's 10-failure lockout when the
-                // pairing code is wrong.
-                nextSend = now + 1_000_000_000L
+                try {
+                    socket.send(DatagramPacket(hello, hello.size, target))
+                    if (isRelay) relayJoin()
+                } catch (_: Exception) {
+                    return Handshake.TIMEOUT
+                }
+                // 0.5 s between HELLO tries. A reachable host answers the first
+                // one (ACK or REJECT), so a bad code never trips the host's
+                // 10-failure lockout.
+                nextSend = now + 500_000_000L
             }
             pkt.length = buf.size
             try {
@@ -173,7 +228,7 @@ class RemoteSession(
             } catch (_: SocketTimeoutException) {
                 continue
             }
-            if (pkt.address != hostAddress || pkt.port != hostSocket.port) continue
+            if (pkt.address != target.address || pkt.port != target.port) continue
             try {
                 val plainHeader = unpackHeader(buf, pkt.offset)
                 if (plainHeader.session == sessionId && plainHeader.type == T_HELLO_REJECT) {
@@ -194,6 +249,37 @@ class RemoteSession(
         return Handshake.TIMEOUT
     }
 
+    private fun handshake(): Handshake {
+        val startNs = System.nanoTime()
+        val deadline = startNs + 3_000_000_000L
+        val hello = c2h.seal(T_HELLO, byteArrayOf(1))
+        if (useRelay) {
+            // Direct path first; the relay is the fallback when no HELLO_ACK
+            // arrives within the direct timeout (1.5 s).
+            relayJoin()
+            val directUntil = minOf(deadline, System.nanoTime() + 1_500_000_000L)
+            val direct = tryPath(hello, directSocket, startNs, directUntil)
+            if (direct == Handshake.OK) {
+                targetSocket = directSocket
+                path = "direct"
+            } else if (direct == Handshake.REJECTED) {
+                return Handshake.REJECTED
+            } else {
+                val relayed = tryPath(hello, relaySocket!!, startNs, deadline)
+                if (relayed != Handshake.OK) return relayed
+                targetSocket = relaySocket
+                path = "relay"
+            }
+        } else {
+            val direct = tryPath(hello, directSocket, startNs, deadline)
+            if (direct != Handshake.OK) return direct
+            targetSocket = directSocket
+            path = "direct"
+        }
+        android.util.Log.i("RemoteSession", "path=$path")
+        return Handshake.OK
+    }
+
     // Receive loop -----------------------------------------------------------
 
     private fun receiveLoop(surface: Surface) {
@@ -211,12 +297,14 @@ class RemoteSession(
                 }
                 Handshake.TIMEOUT -> {
                     // No answer: host down, wrong address or no network. Retry.
-                    listener.onError("No answer from the host at $hostAddress:${hostSocket.port}. Retrying...", true)
+                    listener.onError("No answer from the host at $hostAddress:${directSocket.port}. Retrying...", true)
                     return
                 }
             }
             decoder = H264Decoder(surface, screenWidth, screenHeight)
             lastVideoNs = System.nanoTime()
+            lastInputNs = System.nanoTime()
+            idle = false
             listener.onConnected(screenWidth, screenHeight, screenFps, handshakeMs)
             inputThread = Thread({ inputLoop() }, "rc-input").also { it.start() }
 
@@ -237,7 +325,8 @@ class RemoteSession(
                     continue
                 }
                 val recvNs = System.nanoTime()
-                if (pkt.address != hostAddress || pkt.port != hostSocket.port) continue
+                val target = targetSocket
+                if (pkt.address != target.address || pkt.port != target.port) continue
                 handleDatagram(buf, pkt.offset, pkt.length, recvNs)
                 maybePing()
             }
@@ -296,12 +385,15 @@ class RemoteSession(
     private fun onFrame(frame: CompletedFrame) {
         val recvNs = System.nanoTime()
         if (lastFrameId >= 0 && frame.frameId > lastFrameId + 1) {
-            framesDropped += frame.frameId - lastFrameId - 1
+            val dropped = frame.frameId - lastFrameId - 1
+            framesDropped += dropped
+            synchronized(adaptLock) { adaptLost += dropped }
             if (!frame.keyframe) requestKeyframe()
         } else if (lastFrameId >= 0 && frame.frameId <= lastFrameId) {
             return
         }
         lastFrameId = frame.frameId
+        synchronized(adaptLock) { adaptReceived += 1 }
         if (frame.keyframe) keyframesReceived += 1
 
         val d = decoder ?: return
@@ -378,6 +470,8 @@ class RemoteSession(
 
     private fun sendInput(build: (Int) -> ByteArray) {
         if (!keysReady) return
+        lastInputNs = System.nanoTime()
+        if (idle) sendIdle(false)
         val seq: Int
         val payload: ByteArray
         synchronized(pendingLock) {
@@ -391,6 +485,27 @@ class RemoteSession(
             sendRaw(c2h.seal(T_INPUT, payload))
         } catch (_: Exception) {
         }
+    }
+
+    private fun sendIdle(value: Boolean) {
+        if (!keysReady) return
+        idle = value
+        if (value) idleSent += 1
+        try {
+            sendRaw(c2h.seal(T_IDLE, packIdle(value)))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun maybeAdapt(now: Long) {
+        val step = synchronized(adaptLock) {
+            val r = adaptReceived
+            val l = adaptLost
+            adaptReceived = 0
+            adaptLost = 0
+            adaptive.sample(now, r, l, pingMs)
+        }
+        if (step != null) sendQuality(step.fps, step.bitrateBps)
     }
 
     private fun inputLoop() {
@@ -409,6 +524,10 @@ class RemoteSession(
                 }
             }
             val now = System.nanoTime()
+            if (!idle && lastInputNs > 0 && now - lastInputNs > idleAfterNs) {
+                sendIdle(true)
+            }
+            maybeAdapt(now)
             val resendNs = 30_000_000L
             val due = ArrayList<Pair<Int, PendingInput>>()
             var lost = 0
@@ -440,7 +559,7 @@ class RemoteSession(
 
     private fun sendRaw(datagram: ByteArray) {
         synchronized(socket) {
-            socket.send(DatagramPacket(datagram, datagram.size, hostSocket))
+            socket.send(DatagramPacket(datagram, datagram.size, targetSocket))
         }
     }
 
@@ -463,6 +582,7 @@ class RemoteSession(
             append("ping %.2f ms  input rtt %.2f ms\n".format(pingMs, rttP50))
             append("decode p50 %.2f ms  e2e p50 %.2f ms\n".format(decP50, e2eP50))
             append("%.0fx%.0f@%d  cursor %d  decErr %d".format(screenWidth.toDouble(), screenHeight.toDouble(), screenFps, cursorUpdates, decodeErrors))
+            append("  path %s%s".format(if (path.isEmpty()) "?" else path, if (idle) "  idle" else ""))
         }
         listener.onStats(text)
     }
