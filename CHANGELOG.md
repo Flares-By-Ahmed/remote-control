@@ -128,8 +128,8 @@ optional LAN magic packet for sleep and hibernate.
 
 ### Direct/relay path, idle streaming and adaptive bitrate — verified
 
-- Python: full pytest suite passes (126 tests collected, 125 pass + 1 skip on
-  Windows), including `test_path.py` (2), `test_idle.py` (3) and
+- Python: full pytest suite passes (127 tests collected, 126 pass + 1 skip on
+  Windows), including `test_path.py` (2), `test_idle.py` (4) and
   `test_adaptive.py` (7).
 - Protocol vectors regenerated with the idle payload.
 - Android: code and JVM tests updated (18 protocol parity tests, 5 adaptive
