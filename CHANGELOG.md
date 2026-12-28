@@ -1,15 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 — unreleased
 
-- **Private mode crash fix (#51):** `_TkBlanker` in `private_mode.py` now keeps
-  every tkinter call on the Tk thread. `hide()` sets a stop flag and waits; the
-  Tk thread closes the window itself. A tkinter call from the network thread
-  crashed the host (`Tcl_AsyncDelete`). New tests with a fake tkinter in
-  `test_private_mode.py` check that no other thread touches Tk.
-- **Wake helper capture:** the host started by the wake helper now uses
-  `--capture mss` instead of `auto`, because dxcam (DXGI) can start and then
-  crash on some Windows PCs. New test in `test_wake_helper.py`.
+- **Copy diagnostics (#56):** a `Copy info` button at the end of the keyboard
+  row copies a short plain-text block to paste into an issue: app and Android
+  version, phone model, host address and port, and the numbers of the session.
+  The pairing code, the host id and the relay room stay out
+  (`diagnosticsText()`, `LinkStats.kt`). JVM tests in `LinkStatsTest.kt`.
 
 ## 0.8.0 — 2026-12-28
 
@@ -115,16 +112,6 @@ optional LAN magic packet for sleep and hibernate.
 
 ### Android 0.7.0
 
-- **Clipboard text between phone and laptop:** new packets
-  `T_CLIPBOARD_SET` (0x1D), `T_CLIPBOARD_GET` (0x1E) and `T_CLIPBOARD_DATA`
-  (0x1F) carry plain text inside the encrypted UDP session. The limit is 8192
-  UTF-8 bytes; longer text is cut on a character boundary (`docs/PROTOCOL.md`).
-  The host uses `user32` clipboard calls on Windows and `xclip` on X11; when
-  `xclip` is missing, `GET` answers status 1 and `SET` is ignored
-  (`agent/remotecontrol/clipboard.py`). The session screen gains **Paste**
-  (send the phone clipboard to the laptop) and **Get clip** (copy the laptop
-  clipboard to the phone). `gen_vectors.py` and `ProtocolVectorsTest.kt` add
-  clipboard parity tests.
 - **Wake laptop button** on the main screen (`WakeClient.kt`). It sends the
   sealed `T_WAKE` every 1 s with the same bytes for up to 20 s, then asks
   again every second while the host is starting until it reports RUNNING,
