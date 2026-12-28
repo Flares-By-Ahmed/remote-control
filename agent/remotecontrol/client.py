@@ -33,6 +33,8 @@ from .protocol import (
     T_PING,
     T_PONG,
     T_QUALITY,
+    T_ROTATE_CODE,
+    T_ROTATE_CODE_RESULT,
     T_STATS,
     T_VIDEO,
     FrameReassembler,
@@ -151,6 +153,7 @@ class PhoneClient:
         self.clipboard_replies: List[tuple] = []
         self.last_pong_rtt_ms = 0.0
         self.latest_frame = None
+        self.rotated_code = None
         self._run_start = 0.0
         self._run_frames = 0
 
@@ -313,6 +316,12 @@ class PhoneClient:
         payload = struct.pack("<HI", fps, bitrate)
         self.sock.sendto(self.c2h.seal(T_QUALITY, payload), self.host_addr)
 
+    def request_rotate_code(self) -> None:
+        """Ask the host to rotate the pairing code. The reply lands in
+        ``rotated_code`` after ``poll()``."""
+        self.rotated_code = None
+        self.sock.sendto(self.c2h.seal(T_ROTATE_CODE, b""), self.host_addr)
+
     def send_clipboard(self, text: str) -> int:
         """Put text on the laptop clipboard. Returns bytes sent (<= 8192)."""
         payload = encode_clipboard_text(text)
@@ -419,6 +428,8 @@ class PhoneClient:
                 self.pongs += 1
             elif t == T_CURSOR:
                 self.cursor_updates += 1
+            elif t == T_ROTATE_CODE_RESULT:
+                self.rotated_code = payload.decode("utf-8", "replace")
             elif t == T_CLIPBOARD_DATA:
                 try:
                     self.clipboard_replies.append(unpack_clipboard_data(payload))

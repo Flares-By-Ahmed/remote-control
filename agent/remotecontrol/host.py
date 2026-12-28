@@ -24,7 +24,7 @@ from .crypto import (
     new_host_id,
 )
 from .beacon import BEACON_PORT, format_beacon, lan_mac
-from .pairing import load_or_create_pairing
+from .pairing import load_or_create_pairing, read_pairing, rotate_code
 from .private_mode import PrivateMode
 from .encoder import H264Encoder
 from .injector import Injector, create_injector
@@ -60,6 +60,8 @@ from .protocol import (
     T_PONG,
     T_PRIVATE,
     T_QUALITY,
+    T_ROTATE_CODE,
+    T_ROTATE_CODE_RESULT,
     WAKE_HELPER_PORT,
     Packet,
     ProtocolError,
@@ -416,16 +418,40 @@ class Host:
             print(f"[host] private mode {'on' if active else 'off'}", flush=True)
         self._send_control(T_PRIVATE, pack_private(active))
 
-    def apply_code(self, code: str) -> bool:
-        """Switch to a new pairing code and drop the current session."""
+    def apply_code(self, code: str, close_session: bool = True) -> bool:
+        """Switch to a new pairing code.
+
+        By default the current session is dropped (used when the file is
+        rotated out of band). Pass ``close_session=False`` to keep the
+        requesting session open, as the phone's rotate request does.
+        """
         if code == self.code:
             return False
         self.master = derive_master_key(code, self.host_id)
         self.code = code
-        self._close_session()
+        if close_session:
+            self._close_session()
         if self.cfg.verbose:
-            print("[host] pairing code changed; old sessions closed", flush=True)
+            print("[host] pairing code changed" + ("; old sessions closed" if close_session else ""), flush=True)
         return True
+
+    def rotate_pairing_code(self) -> str:
+        """Rotate the pairing code and keep the current session open.
+
+        Returns the new code. Saves it to the pairing file when one is used,
+        so new connections (and the wake helper) pick it up.
+        """
+        if self.cfg.pairing_path:
+            info = read_pairing(self.cfg.pairing_path)
+            if info is not None and info.get("host_id") == self.host_id.hex():
+                info = rotate_code(self.cfg.pairing_path)
+                new_code = info["code"]
+            else:
+                new_code = generate_pairing_code()
+        else:
+            new_code = generate_pairing_code()
+        self.apply_code(new_code, close_session=False)
+        return self.code
 
     def apply_helper_port(self, port: int) -> bool:
         """Follow a changed saved helper_port in the beacon. True if changed.
@@ -530,7 +556,7 @@ class Host:
                 break
             try:
                 self._on_datagram(data, addr)
-            except (ProtocolError, ReplayError, ValueError):
+            except (ProtocolError, ReplayError, ValueError) as e:
                 continue
             except Exception as exc:  # keep the agent alive on bad packets
                 if self.cfg.verbose:
@@ -643,6 +669,9 @@ class Host:
                 self._enqueue_clipboard("set", text)
         elif t == T_CLIPBOARD_GET:
             self._enqueue_clipboard("get", "")
+        elif t == T_ROTATE_CODE:
+            new_code = self.rotate_pairing_code()
+            self._send_control(T_ROTATE_CODE_RESULT, new_code.encode("utf-8"))
         # Unknown types are ignored.
 
     # -- input injection ---------------------------------------------------

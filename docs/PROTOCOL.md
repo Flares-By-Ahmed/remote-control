@@ -58,6 +58,8 @@ Receiver replay protection: a 4096-packet sliding window rejects duplicate and o
 | 0x1F | CLIPBOARD_DATA | host -> phone | `<u8 status, utf8 text>` answer to CLIPBOARD_GET |
 | 0x20 | WAKE | phone -> wake helper | `<u64 unix_time_ns, 16-byte nonce>` (24 bytes) |
 | 0x21 | WAKE_ACK | wake helper -> phone | `<16-byte nonce, u8 state, u8 reserved>` (18 bytes) |
+| 0x22 | ROTATE_CODE | phone -> host | empty; ask the host to rotate the pairing code |
+| 0x23 | ROTATE_CODE_RESULT | host -> phone | `<utf8 new code>` (26 base32 characters) |
 
 ### Handshake
 

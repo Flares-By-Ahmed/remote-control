@@ -38,6 +38,8 @@ T_PONG = 0x14
 T_STATS = 0x15
 T_QUALITY = 0x16  # client -> host: <HI (fps, bitrate bits/s)
 T_HELLO_REJECT = 0x17  # host -> phone: plaintext header only, HELLO did not open
+T_ROTATE_CODE = 0x22  # phone -> host: request a new pairing code (empty payload)
+T_ROTATE_CODE_RESULT = 0x23  # host -> phone: <utf8 new code>
 T_IDLE = 0x1B  # phone -> host: <u8 idle> (1 = no input, 0 = input is back)
 T_PRIVATE = 0x1C  # phone <-> host: <u8 on> private mode state
 T_CLIPBOARD_SET = 0x1D  # phone -> host: UTF-8 clipboard text (max 8192 bytes)

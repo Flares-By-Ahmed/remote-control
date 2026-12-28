@@ -17,6 +17,12 @@
   Tailscale address, or join the laptop Wi-Fi." while the active network is not
   Wi-Fi, and hides it when Wi-Fi is back. Connect is never blocked. No new
   permission.
+- **Rotate the pairing code from the phone (#63):** the phone can ask the host
+  to rotate the pairing code during a live session. The host saves the new code
+  (so new connections and the wake helper use it) and replies with it; the
+  current session stays open on the old key. Old code is rejected for new
+  connections. New packet types `T_ROTATE_CODE` (0x22) and
+  `T_ROTATE_CODE_RESULT` (0x23). Python tests in `test_pairing.py`.
 
 ## 0.8.0 — 2026-12-28
 
