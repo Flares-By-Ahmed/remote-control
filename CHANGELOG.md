@@ -12,6 +12,10 @@
   a message. The pointer lands on the shared screen: until now `WinSendInput`
   spread the phone screen over all monitors, and `X11Xdotool` counted from the
   corner of the desktop. Tests in `test_monitor.py`.
+- **Note when not on Wi-Fi (#61):** the main screen shows "Not on Wi-Fi. Use the
+  Tailscale address, or join the laptop Wi-Fi." while the active network is not
+  Wi-Fi, and hides it when Wi-Fi is back. Connect is never blocked. No new
+  permission.
 
 ## 0.8.0 — 2026-12-28
 
