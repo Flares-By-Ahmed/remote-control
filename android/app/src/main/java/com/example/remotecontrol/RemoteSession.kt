@@ -40,6 +40,9 @@ class RemoteSession(
         /** Reply to requestClipboard(): status 0 = ok, 1 = laptop clipboard unavailable. */
         fun onClipboard(status: Int, text: String)
 
+        /** Reply to requestRotateCode(): the new pairing code. */
+        fun onRotateCodeResult(newCode: String)
+
         /** retryable=false means the pair was rejected (bad code/host id): do
          *  not retry, because every failed HELLO counts toward the host's
          *  lockout after 10 failures in 60 s. */
@@ -151,6 +154,9 @@ class RemoteSession(
     @Volatile
     private var pendingClipboardGet = false
 
+    @Volatile
+    private var pendingRotateCode = false
+
     private class PendingInput(
         val payload: ByteArray,
         val firstSentNs: Long,
@@ -215,6 +221,12 @@ class RemoteSession(
      *  Called from the UI thread: queued for the input thread. */
     fun requestClipboard() {
         pendingClipboardGet = true
+    }
+
+    /** Ask the host to rotate the pairing code. The reply comes to onRotateCodeResult().
+     *  Called from the UI thread: queued for the input thread. */
+    fun requestRotateCode() {
+        pendingRotateCode = true
     }
 
     /** Ask the host for a new video fps and bitrate (bits/s).
@@ -477,6 +489,12 @@ class RemoteSession(
                 } catch (_: Exception) {
                 }
             }
+            T_ROTATE_CODE_RESULT -> {
+                try {
+                    listener.onRotateCodeResult(payload.toString(Charsets.UTF_8))
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
@@ -640,6 +658,13 @@ class RemoteSession(
                 pendingClipboardGet = false
                 try {
                     sendRaw(c2h.seal(T_CLIPBOARD_GET, ByteArray(0)))
+                } catch (_: Exception) {
+                }
+            }
+            if (pendingRotateCode) {
+                pendingRotateCode = false
+                try {
+                    sendRaw(c2h.seal(T_ROTATE_CODE, ByteArray(0)))
                 } catch (_: Exception) {
                 }
             }

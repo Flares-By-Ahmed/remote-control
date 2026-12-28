@@ -295,6 +295,22 @@ class SessionActivity : Activity() {
                 Toast.makeText(this, "Asking the laptop for its clipboard...", Toast.LENGTH_SHORT).show()
             }
         }
+        // Rotate the pairing code on the laptop; the new code comes back here.
+        findViewById<Button>(R.id.rotateCodeButton).setOnClickListener {
+            if (!connected) {
+                Toast.makeText(this, "Not connected yet.", Toast.LENGTH_SHORT).show()
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("Rotate pairing code?")
+                    .setMessage("The laptop will get a new code. The current session stays open, but new connections must use the new code. Continue?")
+                    .setPositiveButton("Rotate") { _, _ ->
+                        session.requestRotateCode()
+                        Toast.makeText(this, "Rotating the pairing code...", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
         findViewById<Button>(R.id.escButton).setOnClickListener {
             sendKeyWithModifiers(KEY_ESCAPE)
         }
@@ -523,6 +539,24 @@ class SessionActivity : Activity() {
                 val note = if (text.isEmpty()) "Laptop clipboard is empty."
                 else "Laptop clipboard copied to the phone (${text.length} characters)."
                 Toast.makeText(this@SessionActivity, note, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        override fun onRotateCodeResult(newCode: String) {
+            mainHandler.post {
+                if (destroyed) return@post
+                AlertDialog.Builder(this@SessionActivity)
+                    .setTitle("New pairing code")
+                    .setMessage("The laptop now uses this code. Write it down; the old code no longer works.
+
+$newCode")
+                    .setPositiveButton("Copy") { _, _ ->
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("pairing code", newCode))
+                        Toast.makeText(this@SessionActivity, "Code copied.", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("OK", null)
+                    .show()
             }
         }
 
