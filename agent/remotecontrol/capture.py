@@ -6,7 +6,8 @@ Backends:
   dxgis     : Windows DXGI Desktop Duplication through `dxcam` (optional)
 
 `synthetic` and `mss` are tested in the sandbox (`mss` against Xvfb). `dxgis`
-is a thin adapter and is marked untested in docs/STATUS.md.
+is a thin adapter with no automated test. docs/TESTING.md records its runs on
+real Windows hardware.
 """
 from __future__ import annotations
 
