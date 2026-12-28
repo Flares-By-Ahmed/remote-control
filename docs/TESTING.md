@@ -43,7 +43,7 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 | `test_protocol.py` | 12 | Header pack/unpack, AEAD roundtrip, tamper rejection (payload and header), wrong code rejected, direction keys differ, replay rejected, replay window, bad version, fragment/reassembly (in order, reversed), missing fragment not delivered and cleaned up when a newer frame completes, duplicate fragments, pending limit |
 | `test_inputs.py` | 16 | Roundtrip for every event type, text truncation at 64 bytes, unknown type, short payload, dedupe in order/duplicates/reorder/old |
 | `test_encoder_capture.py` | 5 | Synthetic frame shape and change, encoder/decoder roundtrip, first frame is IDR, later frames not IDR, decoded image quality (mean abs error < 30), forced keyframe, IDR detection |
-| `test_injector.py` | 6 | Recorder, factory, X11 keysym -> Windows virtual-key map, non-Windows guard, bad backend, xdotool guard |
+| `test_injector.py` | 11 | Recorder, factory, X11 keysym -> Windows virtual-key map, non-Windows guard, bad backend, xdotool guard, modifier order and combos (Ctrl+C, Alt+Tab, Shift+Ctrl, Win/F keys) (#59) |
 | `test_relay.py` | 2 | Register/join address exchange, forwarding both directions, unknown room error |
 | `test_e2e.py` | 6 | Handshake + 2 s stream latency budget, input injection and cursor echo, wrong code rejected, loss recovery via dropping proxy, reconnect with a new session without closing the old one cleanly, clean close stops the host |
 | `test_security.py` | 4 | 128-bit base32 pairing token, PBKDF2 >= 600k rounds and token sensitivity, host strong token by default, failed-pairing IP lockout |
@@ -61,7 +61,7 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 | `test_tray.py` | 4 | Host tray state mapping (#57): state names (stopped / running / connected / paused), state to icon mapping, tooltips, and pause/resume on the host object with the `paused` stat |
 | `test_private_mode.py` | 5 | Private mode (#51): `T_PRIVATE` payload roundtrip, on/off state with fake screen blanker and muter, stop button leaves private mode, close restores screen and mute, host turns private mode on from the phone and off on disconnect |
 
-Total: 154 tests. One test skips on Windows (the non-Windows injector guard).
+Total: 159 tests. One test skips on Windows (the non-Windows injector guard).
 
 ### End-to-end tests over real loopback UDP
 

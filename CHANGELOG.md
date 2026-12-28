@@ -29,6 +29,11 @@
   phone stats overlay shows `private` and the button shows `Priv:on/off`.
   New `agent/remotecontrol/private_mode.py`; Python tests in
   `test_private_mode.py`.
+- **Keyboard row (#59):** a scrollable row above the control bar with Ctrl,
+  Alt, Shift, Win and F1..F12. Modifiers are sticky: they apply to the next key
+  and then clear. `WinSendInput` and `X11Xdotool` now hold the modifier keys
+  down around the key event; `key_sequence()` and `MODIFIER_VKS` are unit
+  tested. No wire change (the modifier byte already existed).
 
 ## 0.7.0 — unreleased
 
