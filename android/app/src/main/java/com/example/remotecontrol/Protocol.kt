@@ -74,6 +74,8 @@ const val T_CLIPBOARD_GET = 0x1E
 const val T_CLIPBOARD_DATA = 0x1F
 const val T_WAKE = 0x20
 const val T_WAKE_ACK = 0x21
+const val T_ROTATE_CODE = 0x22
+const val T_ROTATE_CODE_RESULT = 0x23
 
 const val WAKE_NONCE_SIZE = 16
 const val WAKE_STATE_RUNNING = 0
