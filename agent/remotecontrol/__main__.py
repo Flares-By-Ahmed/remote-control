@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import secrets
+import subprocess
 import sys
+import threading
 import time
 
 from .beacon import lan_mac
@@ -148,6 +151,36 @@ def cmd_host(args) -> int:
     host = Host(cfg)
     info = host.pairing_info()
     print("PAIRING", json.dumps(info), flush=True)
+    # Windows tray icon (#57): state, pause, open log, restart, stop.
+    stop_event = threading.Event()
+    restart_event = threading.Event()
+    tray = None
+    if sys.platform == "win32" and not getattr(args, "no_tray", False):
+        try:
+            from .tray import WinTray
+
+            log_path = os.path.join(
+                os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
+                "RemoteControl",
+                "host.log",
+            )
+
+            def _open_log() -> None:
+                if os.path.exists(log_path):
+                    os.startfile(log_path)  # type: ignore[attr-defined]
+
+            tray = WinTray(
+                host=host,
+                on_pause=lambda: host.set_paused(not host.paused),
+                on_log=_open_log,
+                on_restart=restart_event.set,
+                on_stop=stop_event.set,
+            )
+            tray.start()
+        except Exception as exc:
+            print(f"[host] tray not started: {exc!r}", flush=True)
+            tray = None
+
     if getattr(args, "qr", False):
         if bind != args.bind:
             print("[host] --qr binds 0.0.0.0 so the phone can reach this laptop", flush=True)
@@ -178,6 +211,8 @@ def cmd_host(args) -> int:
         end = time.monotonic() + args.duration if args.duration > 0 else None
         while True:
             time.sleep(1.0)
+            if stop_event.is_set() or restart_event.is_set():
+                break
             if pairing_path is not None and sync_pairing(host, pairing_path):
                 info = host.pairing_info()
                 print("PAIRING", json.dumps(info), flush=True)
@@ -195,11 +230,23 @@ def cmd_host(args) -> int:
         if keep_awake:
             _set_keep_awake(False)
         host.stop()
+        if tray is not None:
+            tray.stop()
         if lock is not None:
             try:
                 lock.close()
             except OSError:
                 pass
+    if restart_event.is_set():
+        # Start a fresh host process with the same command line, then exit.
+        flags = 0
+        if sys.platform == "win32":
+            flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+        subprocess.Popen(
+            [sys.executable, "-m", "remotecontrol", *sys.argv[1:]],
+            cwd=os.getcwd(),
+            creationflags=flags,
+        )
     return 0
 
 
@@ -377,6 +424,7 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("--code", default="")
     h.add_argument("--encoder", default="auto", help="auto, libx264, h264_qsv, h264_nvenc, h264_amf, h264_mf")
     h.add_argument("--no-keep-awake", action="store_true", help="do not block laptop sleep")
+    h.add_argument("--no-tray", action="store_true", help="do not show the Windows tray icon")
     h.add_argument("--lan-beacon", dest="lan_beacon", action="store_true", default=True, help="broadcast a LAN beacon so the phone can find this laptop")
     h.add_argument("--no-lan-beacon", dest="lan_beacon", action="store_false", help="disable the LAN beacon")
     h.add_argument("--helper-port", type=int, default=None, help="wake helper port in the LAN beacon; 0 = helper off (default: the saved value, 47822)")

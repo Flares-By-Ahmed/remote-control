@@ -15,6 +15,12 @@
   quiet. Versions compare by number (`0.10.0` > `0.9.0`); pre-release and bad
   tags are ignored. Off with `--no-update-check`. Tests in
   `test_update_check.py`.
+- **Host tray icon (#57):** on Windows the host shows a tray icon whose icon
+  and tooltip follow the state (running, connected, paused, stopped). Menu:
+  state, pause/resume control, open `host.log`, restart host, stop host. No
+  new package (`ctypes` + `Shell_NotifyIcon`). Off with `--no-tray`. Host
+  gains `set_paused()`; stats show `paused`. State mapping tests in
+  `test_tray.py`.
 
 ## 0.7.0 — unreleased
 
