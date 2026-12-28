@@ -93,7 +93,7 @@ rig below.
 |---|---|---|
 | Virtual X11 capture + injection | Host with `--capture mss --injector x11` on Xvfb 1280x720; Python client for 4 s; `xev` and `xdotool getmouselocation` as observers | 115 frames, 0 dropped, 40 inputs applied, pointer moved via injected events, `xev` saw key events |
 | Android app on API 30 emulator | APK installed, UI form filled via `adb input`, host on `0.0.0.0:47800`, app connected to `10.0.2.2`, software `goldfish` H.264 decoder at 640x360@15 | Live video in SurfaceView, stats overlay with sane fps/ping/decode/e2e, touch/text/key input reached the host, cursor echoes received, foreground service `isForeground=true` |
-| Network emulator | `netem_demo.py`: 720p60 5 s through 20 ms delay +-5 ms jitter, 0.2% loss | 277 frames (55.4 fps), 7 dropped, 8 keyframes, e2e p50 38.6 ms, p99 65.8 ms, input RTT p50 45.3 ms, 0 inputs lost |
+| Network emulator | `netem_demo.py`: 720p60 5 s through 20 ms delay +-5 ms jitter, 0.2% loss | 277 frames (55.4 fps), 7 dropped, 8 keyframes, e2e p50 38.6 ms, p99 65.8 ms, input RTT p50 45.3 ms, 0 inputs lost || QR scan on a real phone | Debug APK on a Xiaomi phone (Android 12, MIUI 14) on mobile data, laptop on a different network, both on Tailscale. QR image shown on a second screen, phone camera scanned it in the app. | **Pass, 2026-12-28.** Camera preview stayed upright in portrait and landscape. The scan filled the fields (code, host id, address, port, MAC) with the laptop Tailscale address. The app connected: host log showed `client connected` and frames and inputs flowed. |
 
 ### Bugs the emulator test found (both fixed)
 
@@ -109,7 +109,7 @@ rig below.
 
 ## What is NOT tested
 
-1. **Real Android phone**: covered on test devices (Android 14 and Android 12 / MIUI 14, Wi-Fi). Still open: two-finger scroll, the sleep magic packet check (see the wake checklist above), the QR scan screen (camera preview rotation in portrait and landscape, scanning from the real screen), and other vendors' decoders are unknown.
+1. **Real Android phone**: covered on test devices (Android 14 and Android 12 / MIUI 14, Wi-Fi). Still open: two-finger scroll, the sleep magic packet check (see the wake checklist above), and other vendors' decoders are unknown. The QR scan screen ran on a real phone (see the rigs table above).
 2. **Windows agent**: DXGI capture (`DxgiCapture` via dxcam) ran on Windows
    10 with the reference client: 1366x768 desktop, 599 frames in 10 s
    (59.9 fps), 0 dropped, 0 inputs lost. `dxcam` needs OpenCV, so the
