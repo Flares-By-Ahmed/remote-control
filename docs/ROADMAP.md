@@ -5,23 +5,21 @@ It is short on purpose. The code and the tests are the source of truth.
 
 ## Done
 
-- Python agent and reference phone client, with 65 automated tests.
-- Native Android app. It runs on the Android 11 emulator, not yet on a real phone.
+- Python agent and reference phone client, with 159 automated tests.
+- Native Android app, with 41 JVM tests. It runs on the Android 11 emulator and on real phones with Android 12 and 14.
+- Windows DXGI capture and SendInput, run on a real Windows 10 laptop.
 - Quality presets, encoder choice, auto-connect and auto-reconnect (v0.6.x).
 - CI, signed Android release builds and tagged releases with an APK.
 
 ## Next, not started
 
-- Run the app on a real phone, including Android 14 and 15 foreground-service rules.
-- Run the Windows DXGI capture and SendInput code on real hardware.
+- Run the app on a real phone with Android 15, for its foreground-service rules.
 - Time hardware encoders: NVENC, Quick Sync, AMF.
 - Relay: NAT hole punching.
 - Pairing: forward secrecy, a PAKE, and authentication for relay control messages. (QR pairing is in 0.7.0.)
 
 ## Good first tasks
 
-- Write `docs/TROUBLESHOOTING.md` from the README section and from real reports.
-- Add a demo GIF and screenshots to the README.
 - Make error messages name the next step the user should take.
 - Add a note to the quick start for the Windows firewall prompt.
 

@@ -15,7 +15,7 @@ import android.os.IBinder
  * Type: connectedDevice (Android 14+). The manifest declares
  * FOREGROUND_SERVICE_CONNECTED_DEVICE and CHANGE_WIFI_STATE (a qualifying
  * prerequisite for this type). Prototype: the decoder still lives in the
- * Activity; moving it here is a next step (docs/STATUS.md).
+ * Activity; moving it here is a next step.
  */
 class SessionKeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
