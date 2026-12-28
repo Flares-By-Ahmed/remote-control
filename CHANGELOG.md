@@ -2,6 +2,33 @@
 
 ## 0.8.0 — unreleased
 
+- **Input resend timer (#48):** `RemoteSession.inputLoop()` now uses
+  `max(30 ms, ping RTT)` (`inputResendNs()`) so a slow link does not send every
+  input twice. Host dedupe window unchanged. JVM tests in `InputResendTest.kt`.
+- **Connection report (#49):** a `Report` button shows ping (min and average),
+  jitter, frame loss and a Good/Fair/Poor score with a one-line reason
+  (`summarizeConnection()`, `LinkStats.kt`). Read-only, no new settings. JVM
+  tests in `LinkStatsTest.kt`.
+- **Auto-update check (#54):** new `agent/remotecontrol/updates.py`. On start
+  and once a day the host asks GitHub Releases for the latest tag and logs
+  `Update available: vX (running Y)` when it is newer. Network errors stay
+  quiet. Versions compare by number (`0.10.0` > `0.9.0`); pre-release and bad
+  tags are ignored. Off with `--no-update-check`. Tests in
+  `test_update_check.py`.
+- **Host tray icon (#57):** on Windows the host shows a tray icon whose icon
+  and tooltip follow the state (running, connected, paused, stopped). Menu:
+  state, pause/resume control, open `host.log`, restart host, stop host. No
+  new package (`ctypes` + `Shell_NotifyIcon`). Off with `--no-tray`. Host
+  gains `set_paused()`; stats show `paused`. State mapping tests in
+  `test_tray.py`.
+- **Private mode (#51):** new `T_PRIVATE` (0x1C) packet, `<u8 on>`. The phone
+  toggle in the control bar asks the host to blank and mute. On Windows the
+  host shows a black always-on-top tkinter window with a clear note and a stop
+  button, and mutes sound with the mute key on enter and on exit. Off or
+  disconnect restores the screen and sound. Host stats show `private`, the
+  phone stats overlay shows `private` and the button shows `Priv:on/off`.
+  New `agent/remotecontrol/private_mode.py`; Python tests in
+  `test_private_mode.py`.
 - **Keyboard row (#59):** a scrollable row above the control bar with Ctrl,
   Alt, Shift, Win and F1..F12. Modifiers are sticky: they apply to the next key
   and then clear. `WinSendInput` and `X11Xdotool` now hold the modifier keys

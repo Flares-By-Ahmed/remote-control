@@ -1,6 +1,7 @@
 package com.example.remotecontrol
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -61,6 +62,9 @@ class SessionActivity : Activity() {
     private lateinit var zoomText: TextView
     private lateinit var session: RemoteSession
     private var qualityButton: Button? = null
+    private var privateButton: Button? = null
+    // #51: private mode switch state.
+    private var privateWanted = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     // Connection details (kept for reconnects)
@@ -279,6 +283,13 @@ class SessionActivity : Activity() {
             panY = 0f
             updateVideoLayout()
         }
+        privateButton = findViewById(R.id.privateButton)
+        privateButton?.setOnClickListener {
+            privateWanted = !privateWanted
+            updatePrivateLabel()
+            if (connected) session.setPrivate(privateWanted)
+        }
+        updatePrivateLabel()
         qualityButton = findViewById(R.id.qualityButton)
         qualityButton?.setOnClickListener {
             qualityIndex = (qualityIndex + 1) % QUALITY_NAMES.size
@@ -286,6 +297,13 @@ class SessionActivity : Activity() {
             if (connected) session.setManualQuality(qualityIndex)
         }
         updateQualityLabel()
+        findViewById<Button>(R.id.reportButton).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Connection report")
+                .setMessage(session.connectionReport())
+                .setPositiveButton("OK", null)
+                .show()
+        }
 
         // Any touch on the bar keeps it on screen a bit longer; the keyboard
         // (text field focused) also keeps it. A swipe up from the bottom edge
@@ -329,6 +347,10 @@ class SessionActivity : Activity() {
         } else {
             showControls()
         }
+    }
+
+    private fun updatePrivateLabel() {
+        privateButton?.text = if (privateWanted) "Priv:on" else "Priv:off"
     }
 
     private fun updateQualityLabel() {
@@ -407,6 +429,8 @@ class SessionActivity : Activity() {
                 }
                 // Apply the chosen quality preset to the new session.
                 session.setManualQuality(qualityIndex)
+                // The host leaves private mode on disconnect; restore the switch.
+                if (privateWanted) session.setPrivate(true)
                 statsText.text = "Connected ${width}x${height}@$fps  handshake %.1f ms".format(handshakeMs)
                 showControls()
             }
