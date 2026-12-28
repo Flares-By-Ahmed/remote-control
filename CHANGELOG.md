@@ -41,7 +41,7 @@
   field, so `host` stopped on start with `TypeError`. The field is back, with
   default on and off with `--no-update-check`.
 
-## 0.7.0 — unreleased
+## 0.7.0 — 2026-12-26
 
 Wake-on-LAN: start the host from the phone over LAN or Tailscale, plus an
 optional LAN magic packet for sleep and hibernate.
