@@ -5,6 +5,10 @@
 - **Input resend timer (#48):** `RemoteSession.inputLoop()` now uses
   `max(30 ms, ping RTT)` (`inputResendNs()`) so a slow link does not send every
   input twice. Host dedupe window unchanged. JVM tests in `InputResendTest.kt`.
+- **Connection report (#49):** a `Report` button shows ping (min and average),
+  jitter, frame loss and a Good/Fair/Poor score with a one-line reason
+  (`summarizeConnection()`, `LinkStats.kt`). Read-only, no new settings. JVM
+  tests in `LinkStatsTest.kt`.
 
 ## 0.7.0 — unreleased
 
