@@ -547,9 +547,7 @@ class SessionActivity : Activity() {
                 if (destroyed) return@post
                 AlertDialog.Builder(this@SessionActivity)
                     .setTitle("New pairing code")
-                    .setMessage("The laptop now uses this code. Write it down; the old code no longer works.
-
-$newCode")
+                    .setMessage("The laptop now uses this code. Write it down; the old code no longer works.\n\n$newCode")
                     .setPositiveButton("Copy") { _, _ ->
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         cm?.setPrimaryClip(ClipData.newPlainText("pairing code", newCode))

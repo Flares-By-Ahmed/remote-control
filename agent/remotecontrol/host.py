@@ -441,15 +441,11 @@ class Host:
         Returns the new code. Saves it to the pairing file when one is used,
         so new connections (and the wake helper) pick it up.
         """
+        new_code = generate_pairing_code()
         if self.cfg.pairing_path:
             info = read_pairing(self.cfg.pairing_path)
             if info is not None and info.get("host_id") == self.host_id.hex():
-                info = rotate_code(self.cfg.pairing_path)
-                new_code = info["code"]
-            else:
-                new_code = generate_pairing_code()
-        else:
-            new_code = generate_pairing_code()
+                new_code = rotate_code(self.cfg.pairing_path)["code"]
         self.apply_code(new_code, close_session=False)
         return self.code
 
@@ -556,7 +552,7 @@ class Host:
                 break
             try:
                 self._on_datagram(data, addr)
-            except (ProtocolError, ReplayError, ValueError) as e:
+            except (ProtocolError, ReplayError, ValueError):
                 continue
             except Exception as exc:  # keep the agent alive on bad packets
                 if self.cfg.verbose:
