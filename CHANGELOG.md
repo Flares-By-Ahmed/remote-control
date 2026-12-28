@@ -2,6 +2,13 @@
 
 ## 0.8.0 — unreleased
 
+- **Input resend timer (#48):** `RemoteSession.inputLoop()` now uses
+  `max(30 ms, ping RTT)` (`inputResendNs()`) so a slow link does not send every
+  input twice. Host dedupe window unchanged. JVM tests in `InputResendTest.kt`.
+- **Connection report (#49):** a `Report` button shows ping (min and average),
+  jitter, frame loss and a Good/Fair/Poor score with a one-line reason
+  (`summarizeConnection()`, `LinkStats.kt`). Read-only, no new settings. JVM
+  tests in `LinkStatsTest.kt`.
 - **Auto-update check (#54):** new `agent/remotecontrol/updates.py`. On start
   and once a day the host asks GitHub Releases for the latest tag and logs
   `Update available: vX (running Y)` when it is newer. Network errors stay

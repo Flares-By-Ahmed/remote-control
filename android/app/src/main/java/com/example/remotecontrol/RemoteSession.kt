@@ -7,8 +7,17 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import java.util.ArrayDeque
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
+
+/** Input resend delay: at least 30 ms, and at least one ping RTT when known (#48). */
+const val INPUT_RESEND_MIN_NS = 30_000_000L
+
+fun inputResendNs(pingMs: Double): Long {
+    if (pingMs.isNaN() || pingMs <= 0.0) return INPUT_RESEND_MIN_NS
+    return max(INPUT_RESEND_MIN_NS, (pingMs * 1_000_000.0).toLong())
+}
 
 /**
  * Phone-side remote session: UDP transport, handshake, video reassembly and
@@ -81,7 +90,9 @@ class RemoteSession(
     private var pendingSurface: Surface? = null
 
     // Stats ------------------------------------------------------------------
+    @Volatile
     private var framesReceived = 0
+    @Volatile
     private var framesDropped = 0
     private var keyframesReceived = 0
     private var keyframeRequests = 0
@@ -94,6 +105,7 @@ class RemoteSession(
     private var lastKeyframeReqNs = 0L
     private var clockOffsetNs = Long.MIN_VALUE // host clock minus client clock
     private var pingMs = Double.NaN
+    private val pingHistory = ArrayDeque<Double>()
     private var lastPingSentNs = 0L
     private var statsBytes = 0L
     @Volatile
@@ -172,6 +184,25 @@ class RemoteSession(
         putU32(p, 2, bitrate)
         pendingQuality = p
     }
+
+    /** Read-only connection report: ping, jitter, frame loss and a score (#49). */
+    fun connectionReport(): String {
+        val pings = synchronized(pingHistory) { pingHistory.toList() }
+        val received = framesReceived
+        val dropped = framesDropped
+        val r = summarizeConnection(pings, received, dropped)
+        val total = received + dropped
+        return buildString {
+            append("Score: ${r.score}: ${r.reason}\n")
+            append("Ping: min ${fmt1(r.pingMinMs)} ms, avg ${fmt1(r.pingAvgMs)} ms\n")
+            append("Jitter: ${fmt1(r.jitterMs)} ms\n")
+            append("Frame loss: ${fmt1(r.lossPercent)}% ($dropped of $total frames)\n")
+            append("Path: ${if (path.isEmpty()) "?" else path}")
+        }
+    }
+
+    private fun fmt1(v: Double): String =
+        if (v.isNaN()) "--" else String.format(Locale.US, "%.1f", v)
 
     /** Manual quality preset (0 = Low .. 2 = High). Resets adaptive cooldown. */
     fun setManualQuality(index: Int) {
@@ -374,6 +405,7 @@ class RemoteSession(
                 val hostNowNs = u64(payload, 16)
                 val rttNs = max(0L, recvNs - clientSentNs)
                 pingMs = rttNs / 1e6
+                synchronized(pingHistory) { addCapped(pingHistory, pingMs) }
                 // hostTime ~= clientTime + (hostNow - (clientSent + rtt/2))
                 clockOffsetNs = hostNowNs + rttNs / 2 - recvNs
             }
@@ -526,7 +558,8 @@ class RemoteSession(
                 sendIdle(true)
             }
             maybeAdapt(now)
-            val resendNs = 30_000_000L
+            // #48: at least one RTT, so a slow link does not resend every input.
+            val resendNs = inputResendNs(pingMs)
             val due = ArrayList<Pair<Int, PendingInput>>()
             var lost = 0
             synchronized(pendingLock) {
