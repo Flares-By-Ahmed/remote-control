@@ -40,6 +40,9 @@
 - **Fix host start crash (#54):** `HostConfig` was missing the `update_check`
   field, so `host` stopped on start with `TypeError`. The field is back, with
   default on and off with `--no-update-check`.
+- **Roadmap:** `docs/ROADMAP.md` lists the runs on real phones and on Windows
+  hardware as done, and gives the current test counts. Two code comments no
+  longer cite `docs/STATUS.md`, which is not in the repository (#62).
 
 ## 0.7.0 — unreleased
 
@@ -162,9 +165,6 @@ optional LAN magic packet for sleep and hibernate.
 - **Testing docs:** the README shows the current number of Python tests (114).
   `docs/TESTING.md` has an updated "What is NOT tested" list and normal line
   endings.
-- **Roadmap:** `docs/ROADMAP.md` lists the runs on real phones and on Windows
-  hardware as done, and gives the current test counts. Two code comments no
-  longer cite `docs/STATUS.md`, which is not in the repository (#62).
 
 ### Verified
 
