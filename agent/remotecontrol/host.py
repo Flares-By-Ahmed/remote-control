@@ -112,6 +112,9 @@ class HostConfig:
     # fall back to the relay when a direct path does not work.
     relay_addr: Optional[tuple] = None
     relay_room: Optional[str] = None
+    # Ask GitHub for a newer release on start, then once a day. Failures stay
+    # quiet. Off with --no-update-check.
+    update_check: bool = True
     # Backends for private mode (#51). None uses the Windows tkinter blanker
     # and mute key; tests pass fakes.
     private_blanker: Optional[object] = None
