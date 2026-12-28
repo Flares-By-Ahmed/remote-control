@@ -32,6 +32,32 @@ optional LAN magic packet for sleep and hibernate.
   restart. Saved 0 keeps the current helper socket. An explicit
   `helper --port N` or `host --helper-port N` stays fixed.
 
+### QR pairing
+
+- **Pairing QR code:** `pairing --qr` (and `host --qr`) prints a terminal QR
+  code with the laptop LAN address, port, code, host id, MAC and helper port
+  (`agent/remotecontrol/qr.py`, pure Python, QR versions 1..6, ECC L, up to
+  134 bytes). `pairing --qr-port N` sets the host port in the code (default
+  47800). When the `host` bind is loopback (`127.0.0.1`, the default), `--qr`
+  binds `0.0.0.0` instead so the phone can reach the host. The payload is
+  `rc1:<code>:<host_id>:<host>:<port>:<helper_port>:<mac>`.
+- **Phone scan:** the Android app has a **Scan QR code** button and a camera
+  scan screen (`QrScanActivity.kt`, `QrDecoder.kt`, `QrPairing.kt`). It reads
+  the same payload with a pure-Kotlin decoder, parses it once, fills the
+  fields and connects. An empty MAC in the QR code clears the saved MAC.
+  The decoder tries the best few finder triples and versions, so a tilted or
+  partly blurred frame can still decode. The app asks for the camera
+  permission on first use; without it, manual entry still works.
+- **Tests:** `agent/tests/test_qr.py` (9 tests) covers the payload, the
+  encoder and the CLI output. `QrUnitTest.kt` (4 tests) checks the parser and
+  decodes Python-generated matrices, both directly and from a luma image.
+  `gen_vectors.py` writes the QR text and matrices to their own files
+  (`docs/qr_vectors.json` and `android/app/src/test/resources/qr_vectors.properties`),
+  not to the wire-protocol vectors.
+- **Verified:** Python full pytest suite passes (136 collected, 1 skip on
+  Windows); Android `assembleDebug testDebugUnitTest` is BUILD SUCCESSFUL
+  (33 JVM tests). The phone scan is not yet tested on a real device.
+
 ### Android 0.7.0
 
 - **Wake laptop button** on the main screen (`WakeClient.kt`). It sends the
