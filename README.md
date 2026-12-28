@@ -189,6 +189,7 @@ them):
 | `--no-tray` | off | Do not show the Windows tray icon. The tray icon shows the host state and has pause/resume, open host.log, restart and stop. |
 | `--helper-port` | saved value (`47822`) | Wake helper port in the LAN beacon for this run. Overrides the saved `helper_port`; a fixed value does not follow later changes. |
 | `--no-helper` | off | Wake helper is off for this run; the beacon shows helper port `0`. The saved value is not changed. |
+| `--no-update-check` | off | Do not ask GitHub Releases for a newer version on start and once a day. |
 | `--qr` | off | Print the pairing QR code at start and after each code rotation. A loopback bind (`127.0.0.1`, the default) becomes `0.0.0.0` so the phone can reach the host. |
 
 The host binds to `127.0.0.1` by default. Always pass `--bind 0.0.0.0` when
@@ -315,7 +316,7 @@ docs/                  architecture, protocol and testing notes
 ## Testing
 
 ```bash
-# Python (140 tests: unit, security and loopback end-to-end)
+# Python (149 tests: unit, security and loopback end-to-end)
 cd agent
 ..\.venv\Scripts\python.exe -m pytest        # Windows
 ../.venv/bin/python -m pytest                # Linux and macOS
