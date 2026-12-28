@@ -57,8 +57,9 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 | `test_wake_helper.py` | 23 | Wake helper (`wake.py`): valid wake starts a stopped host and sends `T_WAKE_ACK` with state started, host already running sends state running without launching, a second wake while the host is still starting sends state starting and does not launch again (then launches after the grace time), each ACK in one session uses a new sequence number (no nonce reuse), wrong code / tampered tag / old or future timestamp dropped without reply, timestamp window edge, retry with the same sealed bytes returns the cached ACK and starts the host once, same nonce with a different plaintext rejected, nonce cache expires after 20 minutes and is bounded to 8192 entries, per-IP rate limit (10 failures in 60 s blocks the IP for 60 s, other IPs still work), rotated code works at once and the old code stops, non-wake and short packets dropped, real UDP loopback request/ACK/retry and silent drop for a bad code, host lock detection, `helper` CLI parser (default port is the saved one), a running helper follows a saved `helper_port` change over real loopback UDP without a restart and the old port stops, explicit-port helper ignores saved changes, helper CLI uses the saved port / explicit port wins / exits 2 when saved port is 0 / rejects a bad port |
 
 | `test_qr.py` | 9 | Pairing payload text and normalization, bad values rejected, QR matrix size per version, finder and timing patterns, terminal render shape and quiet zone, `pairing --qr` and `--qr-port` output, host `--qr` flag, host `--qr` loopback bind becomes `0.0.0.0` |
+| `test_tray.py` | 4 | Host tray state mapping (#57): state names (stopped / running / connected / paused), state to icon mapping, tooltips, and pause/resume on the host object with the `paused` stat |
 
-Total: 136 tests. One test skips on Windows (the non-Windows injector guard).
+Total: 140 tests. One test skips on Windows (the non-Windows injector guard).
 
 ### End-to-end tests over real loopback UDP
 
