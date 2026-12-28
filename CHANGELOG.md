@@ -34,6 +34,9 @@
   and then clear. `WinSendInput` and `X11Xdotool` now hold the modifier keys
   down around the key event; `key_sequence()` and `MODIFIER_VKS` are unit
   tested. No wire change (the modifier byte already existed).
+- **Mouse gestures (#60):** long press then a small move locks the left button
+  down until the next tap and shows a "drag locked" marker. A new `Mid` button
+  sends a middle click at the last touched point. No wire change.
 
 ## 0.7.0 — unreleased
 
