@@ -69,7 +69,7 @@ Total: 136 tests. One test skips on Windows (the non-Windows injector guard).
 
 ## What the Android JVM tests cover
 
-`android/app/src/test/java/.../ProtocolVectorsTest.kt` (18 tests) against vectors produced by the Python code, `AdaptiveBitrateTest.kt` (5 tests) for the adaptive bitrate step logic, plus `WakeUnitTest.kt` (6 tests) for the beacon parser, MAC check and Wake-on-LAN magic packet (102 bytes: 6 x 0xFF + MAC repeated 16 times), plus `QrUnitTest.kt` (4 tests) for the QR pairing text parser and the pure-Kotlin QR decoder against Python-generated matrices. Total 33 JVM tests.
+`android/app/src/test/java/.../ProtocolVectorsTest.kt` (18 tests) against vectors produced by the Python code, `AdaptiveBitrateTest.kt` (5 tests) for the adaptive bitrate step logic, plus `WakeUnitTest.kt` (6 tests) for the beacon parser, MAC check and Wake-on-LAN magic packet (102 bytes: 6 x 0xFF + MAC repeated 16 times), plus `QrUnitTest.kt` (4 tests) for the QR pairing text parser and the pure-Kotlin QR decoder against Python-generated matrices, plus `LinkStatsTest.kt` (6 tests) for the connection report jitter and score (#49). Total 39 JVM tests.
 
 - PBKDF2 master key, HKDF direction keys (exact hex match)
 - Sealed `HELLO` is **byte-identical** to Python (same key, nonce, tag) -> ChaCha20-Poly1305 construction matches
