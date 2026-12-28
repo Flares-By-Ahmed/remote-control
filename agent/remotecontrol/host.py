@@ -24,6 +24,7 @@ from .crypto import (
 )
 from .beacon import BEACON_PORT, format_beacon, lan_mac
 from .pairing import load_or_create_pairing
+from .private_mode import PrivateMode
 from .encoder import H264Encoder
 from .injector import Injector, create_injector
 from .inputs import (
@@ -51,6 +52,7 @@ from .protocol import (
     T_IDLE,
     T_PING,
     T_PONG,
+    T_PRIVATE,
     T_QUALITY,
     WAKE_HELPER_PORT,
     Packet,
@@ -58,8 +60,10 @@ from .protocol import (
     SecureChannel,
     fragment_frame,
     pack_header,
+    pack_private,
     unpack_header,
     unpack_idle,
+    unpack_private,
 )
 from .relay import encode_control, parse_control
 
@@ -108,6 +112,13 @@ class HostConfig:
     # fall back to the relay when a direct path does not work.
     relay_addr: Optional[tuple] = None
     relay_room: Optional[str] = None
+    # Ask GitHub for a newer release on start, then once a day. Failures stay
+    # quiet. Off with --no-update-check.
+    update_check: bool = True
+    # Backends for private mode (#51). None uses the Windows tkinter blanker
+    # and mute key; tests pass fakes.
+    private_blanker: Optional[object] = None
+    private_muter: Optional[object] = None
 
 
 class Host:
@@ -156,6 +167,8 @@ class Host:
         # True while the phone has no input (T_IDLE). The video loop then
         # stops capturing and encoding until input or T_IDLE(0) comes back.
         self._idle = False
+        # Last auto-update message, shown in the tray menu when set.
+        self.update_message: Optional[str] = None
 
         # Basic online guessing defence: after repeated failed HELLO opens from
         # one address, ignore it for a while. Offline guessing is stopped by
@@ -207,6 +220,8 @@ class Host:
         self._keyframe_lock = threading.Lock()
         self._keyframe_wanted = True
         self._cursor = (0, 0)
+        # Tray "pause control": frames and input injection hold until resumed.
+        self._paused = False
 
         self._input_q: "queue.Queue" = queue.Queue(maxsize=2048)
         self._deduper = InputDeduper()
@@ -233,6 +248,12 @@ class Host:
             "right_up": 0, "middle_down": 0, "middle_up": 0,
             "wheel": 0, "keys": 0, "texts": 0,
         }
+        # Private mode (#51): black screen + mute while the phone controls.
+        self.private_mode = PrivateMode(
+            blanker=self.cfg.private_blanker,
+            muter=self.cfg.private_muter,
+            on_change=self._on_private_change,
+        )
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
@@ -305,6 +326,10 @@ class Host:
             self._stop.wait(2.0)
 
     def stop(self) -> None:
+        try:
+            self.private_mode.close()
+        except Exception:
+            pass
         self._stop.set()
         for t in self._threads:
             t.join(timeout=2.0)
@@ -328,6 +353,23 @@ class Host:
             "helper_port": self.helper_port,
         }
 
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    def set_paused(self, paused: bool) -> bool:
+        """Pause or resume video and input injection. True if it changed."""
+        paused = bool(paused)
+        if self._paused == paused:
+            return False
+        self._paused = paused
+        if not paused:
+            with self._keyframe_lock:
+                self._keyframe_wanted = True
+        if self.cfg.verbose:
+            print(f"[host] control {'paused' if paused else 'resumed'}", flush=True)
+        return True
+
     def _close_session(self) -> None:
         with self._state_lock:
             self.session = None
@@ -339,6 +381,23 @@ class Host:
             self._idle = False
         with self._keyframe_lock:
             self._keyframe_wanted = True
+        # A disconnect turns private mode off: the screen and sound come back.
+        if self.private_mode.active:
+            self.private_mode.set(False)
+
+    # -- private mode ------------------------------------------------------
+    @property
+    def private(self) -> bool:
+        return self.private_mode.active
+
+    def set_private(self, on: bool) -> bool:
+        """Turn private mode on or off. True when the state changed."""
+        return self.private_mode.set(on)
+
+    def _on_private_change(self, active: bool) -> None:
+        if self.cfg.verbose:
+            print(f"[host] private mode {'on' if active else 'off'}", flush=True)
+        self._send_control(T_PRIVATE, pack_private(active))
 
     def apply_code(self, code: str) -> bool:
         """Switch to a new pairing code and drop the current session."""
@@ -420,6 +479,9 @@ class Host:
             self.path = "relay" if self._is_relay_addr(addr) else "direct"
         with self._keyframe_lock:
             self._keyframe_wanted = True
+        # A new session starts with the screen and sound restored.
+        if self.private_mode.active:
+            self.private_mode.set(False)
         if self.cfg.verbose:
             print(f"[host] client connected from {addr[0]}:{addr[1]} session={pkt.session:#x}")
             print(f"[host] path: {self.path}", flush=True)
@@ -524,6 +586,12 @@ class Host:
             except ProtocolError:
                 pass
             return
+        if t == T_PRIVATE:
+            try:
+                self.set_private(unpack_private(payload))
+            except ProtocolError:
+                pass
+            return
         if t == T_INPUT:
             if self._idle:
                 # Input is back: resume at once, even if T_IDLE(0) was lost.
@@ -560,6 +628,9 @@ class Host:
             try:
                 event = self._input_q.get(timeout=0.05)
             except queue.Empty:
+                continue
+            if event.type != EV_CLOSE and self._paused:
+                # Paused from the tray: drop input until resume.
                 continue
             try:
                 self.injector.apply(event)
@@ -641,10 +712,10 @@ class Host:
             if not has_client:
                 time.sleep(0.005)
                 continue
-            if self._idle:
-                # Idle-aware streaming: the phone has no input, so do not
-                # capture or encode. The next input or T_IDLE(0) resumes with
-                # a keyframe.
+            if self._idle or self._paused:
+                # Idle streaming (no input from the phone) or pause control
+                # from the tray: do not capture or encode. Input or resume
+                # sends a keyframe.
                 time.sleep(0.005)
                 continue
 
@@ -719,6 +790,7 @@ class Host:
                 "avg_encode_ms": round(self.encode_ms_total / fs, 3) if fs else 0.0,
                 "avg_capture_ms": round(self.capture_ms_total / fs, 3) if fs else 0.0,
                 "keyframes_sent": self.keyframes_sent,
+                "paused": self._paused,
                 "inputs_applied": self.inputs_applied,
                 "inputs_duplicate": self.inputs_duplicate,
                 "inputs_detail": dict(self.input_detail),
@@ -726,6 +798,7 @@ class Host:
                 "quality_fps": self._quality_fps,
                 "target_bitrate": self._bitrate,
                 "client_idle": self._idle,
+                "private": self.private_mode.active,
                 "path": self.path,
             }
 

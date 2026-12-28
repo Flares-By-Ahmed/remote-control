@@ -1,6 +1,7 @@
 package com.example.remotecontrol
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -22,6 +23,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -38,6 +40,9 @@ import kotlin.math.roundToInt
  *  - tap             : left click at that point of the laptop screen
  *  - press + drag    : left button held and dragged (select, move, sliders)
  *  - long press      : right click at that point
+ *  - long press, then small move: drag lock (left button stays down until
+ *    the next tap; a small drag marker shows)
+ *  - Mid button      : middle click at the last touched point
  *  - pinch           : zoom the video (80% .. 400%) around the pinch point
  *  - two fingers drag: scroll wheel when not zoomed in, pan the zoomed view
  *  - zoom buttons    : - / + step the zoom around the screen centre
@@ -51,11 +56,18 @@ class SessionActivity : Activity() {
     private lateinit var videoContainer: FrameLayout
     private lateinit var surfaceView: SurfaceView
     private lateinit var controls: View
+    private lateinit var keyRow: LinearLayout
+    // #59: sticky modifier bits for the next key from the keyboard row.
+    private var activeModifiers = 0
+    private val modifierButtons = ArrayList<Pair<Button, Int>>()
     private lateinit var statsText: TextView
     private lateinit var textInput: EditText
     private lateinit var zoomText: TextView
     private lateinit var session: RemoteSession
     private var qualityButton: Button? = null
+    private var privateButton: Button? = null
+    // #51: private mode switch state.
+    private var privateWanted = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     // Connection details (kept for reconnects)
@@ -92,6 +104,10 @@ class SessionActivity : Activity() {
     private var movedDist = 0f
     private var dragging = false
     private var multiTouch = false
+    private lateinit var dragMarker: View
+    // #60: drag lock keeps the left button down until the next tap.
+    private var dragLocked = false
+    private var suppressTap = false
     private var gestureMode = MODE_NONE
     private var wheelAccum = 0f
     private var lastWheelY = 0f
@@ -163,9 +179,11 @@ class SessionActivity : Activity() {
         videoContainer = findViewById(R.id.videoContainer)
         surfaceView = findViewById(R.id.surfaceView)
         controls = findViewById(R.id.controls)
+        keyRow = findViewById(R.id.keyRow)
         statsText = findViewById(R.id.statsText)
         textInput = findViewById(R.id.textInput)
         zoomText = findViewById(R.id.zoomText)
+        dragMarker = findViewById(R.id.dragMarker)
 
         host = intent.getStringExtra("host") ?: ""
         port = intent.getIntExtra("port", 47800)
@@ -248,17 +266,18 @@ class SessionActivity : Activity() {
                 textInput.setText("")
             }
         }
+        buildKeyRow()
         findViewById<Button>(R.id.escButton).setOnClickListener {
-            session.sendKey(KEY_ESCAPE, true); session.sendKey(KEY_ESCAPE, false)
+            sendKeyWithModifiers(KEY_ESCAPE)
         }
         findViewById<Button>(R.id.tabButton).setOnClickListener {
-            session.sendKey(KEY_TAB, true); session.sendKey(KEY_TAB, false)
+            sendKeyWithModifiers(KEY_TAB)
         }
         findViewById<Button>(R.id.enterButton).setOnClickListener {
-            session.sendKey(KEY_RETURN, true); session.sendKey(KEY_RETURN, false)
+            sendKeyWithModifiers(KEY_RETURN)
         }
         findViewById<Button>(R.id.backButton).setOnClickListener {
-            session.sendKey(KEY_BACKSPACE, true); session.sendKey(KEY_BACKSPACE, false)
+            sendKeyWithModifiers(KEY_BACKSPACE)
         }
         findViewById<Button>(R.id.zoomOutButton).setOnClickListener {
             zoomAbout(1f / ZOOM_STEP, videoContainer.width / 2f, videoContainer.height / 2f)
@@ -266,12 +285,26 @@ class SessionActivity : Activity() {
         findViewById<Button>(R.id.zoomInButton).setOnClickListener {
             zoomAbout(ZOOM_STEP, videoContainer.width / 2f, videoContainer.height / 2f)
         }
+        findViewById<Button>(R.id.middleButton).setOnClickListener {
+            val nx = normX(downX)
+            val ny = normY(downY)
+            session.sendMouseMove(nx, ny)
+            session.sendMouseButton(MOUSE_MIDDLE, true, nx, ny)
+            session.sendMouseButton(MOUSE_MIDDLE, false, nx, ny)
+        }
         zoomText.setOnClickListener {
             zoom = 1f
             panX = 0f
             panY = 0f
             updateVideoLayout()
         }
+        privateButton = findViewById(R.id.privateButton)
+        privateButton?.setOnClickListener {
+            privateWanted = !privateWanted
+            updatePrivateLabel()
+            if (connected) session.setPrivate(privateWanted)
+        }
+        updatePrivateLabel()
         qualityButton = findViewById(R.id.qualityButton)
         qualityButton?.setOnClickListener {
             qualityIndex = (qualityIndex + 1) % QUALITY_NAMES.size
@@ -279,6 +312,13 @@ class SessionActivity : Activity() {
             if (connected) session.setManualQuality(qualityIndex)
         }
         updateQualityLabel()
+        findViewById<Button>(R.id.reportButton).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Connection report")
+                .setMessage(session.connectionReport())
+                .setPositiveButton("OK", null)
+                .show()
+        }
 
         // Any touch on the bar keeps it on screen a bit longer; the keyboard
         // (text field focused) also keeps it. A swipe up from the bottom edge
@@ -324,8 +364,71 @@ class SessionActivity : Activity() {
         }
     }
 
+    private fun updatePrivateLabel() {
+        privateButton?.text = if (privateWanted) "Priv:on" else "Priv:off"
+    }
+
     private fun updateQualityLabel() {
         qualityButton?.text = "Q:" + QUALITY_NAMES[qualityIndex]
+    }
+
+    // -- keyboard row (#59) -------------------------------------------------
+
+    /** Build the optional row: Ctrl, Alt, Shift, Win and F1..F12. */
+    private fun buildKeyRow() {
+        val mods = listOf(
+            "Ctrl" to MOD_CTRL,
+            "Alt" to MOD_ALT,
+            "Shift" to MOD_SHIFT,
+            "Win" to MOD_SUPER,
+        )
+        for ((label, bit) in mods) {
+            val b = makeRowButton(label)
+            b.setOnClickListener {
+                activeModifiers = activeModifiers xor bit
+                updateModifierButtons()
+            }
+            keyRow.addView(b)
+            modifierButtons.add(b to bit)
+        }
+        for (i in 0 until 12) {
+            val b = makeRowButton("F${i + 1}")
+            b.setOnClickListener { sendKeyWithModifiers(KEY_F1 + i) }
+            keyRow.addView(b)
+        }
+        updateModifierButtons()
+    }
+
+    private fun makeRowButton(label: String): Button {
+        val b = Button(this)
+        b.text = label
+        b.textSize = 12f
+        b.minWidth = 0
+        b.minimumWidth = 0
+        b.minimumHeight = 0
+        b.setPadding(18, 4, 18, 4)
+        b.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { marginEnd = 4 }
+        return b
+    }
+
+    private fun updateModifierButtons() {
+        for ((b, bit) in modifierButtons) {
+            b.alpha = if ((activeModifiers and bit) != 0) 1f else 0.5f
+        }
+    }
+
+    /** Send one key with the sticky modifiers, then clear them. */
+    private fun sendKeyWithModifiers(keysym: Int) {
+        val mods = activeModifiers
+        session.sendKey(keysym, true, mods)
+        session.sendKey(keysym, false, mods)
+        if (activeModifiers != 0) {
+            activeModifiers = 0
+            updateModifierButtons()
+        }
     }
 
     private val sessionListener = object : RemoteSession.Listener {
@@ -341,6 +444,8 @@ class SessionActivity : Activity() {
                 }
                 // Apply the chosen quality preset to the new session.
                 session.setManualQuality(qualityIndex)
+                // The host leaves private mode on disconnect; restore the switch.
+                if (privateWanted) session.setPrivate(true)
                 statsText.text = "Connected ${width}x${height}@$fps  handshake %.1f ms".format(handshakeMs)
                 showControls()
             }
@@ -543,6 +648,29 @@ class SessionActivity : Activity() {
 
     private fun handleTouch(event: MotionEvent) {
         if (!sessionStarted) return
+        // #60: a tap while drag-locked releases the left button and does nothing else.
+        if (dragLocked && event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val nx = normX(event.x)
+            val ny = normY(event.y)
+            session.sendMouseMove(nx, ny)
+            session.sendMouseButton(MOUSE_LEFT, false, nx, ny)
+            dragLocked = false
+            dragMarker.visibility = View.GONE
+            suppressTap = true
+            downX = event.x
+            downY = event.y
+            lastX = event.x
+            lastY = event.y
+            return
+        }
+        if (suppressTap) {
+            if (event.actionMasked == MotionEvent.ACTION_UP ||
+                event.actionMasked == MotionEvent.ACTION_CANCEL
+            ) {
+                suppressTap = false
+            }
+            return
+        }
         // A gesture that started in the bottom edge strip while the controls
         // are hidden: swipe up shows the controls, a plain tap still clicks.
         if (revealPending) {
@@ -626,9 +754,16 @@ class SessionActivity : Activity() {
                     lastX = event.x
                     lastY = event.y
                     movedDist += hypot(dx, dy)
-                    if (!dragging && movedDist > touchSlop) {
-                        // Pressed and moved: start a left-button drag at the down point.
-                        dragging = true
+                    if (!dragging && !dragLocked && movedDist > touchSlop) {
+                        val heldMs = event.eventTime - downTime
+                        if (heldMs >= 500L && movedDist < touchSlop * 3f) {
+                            // Long press then a small move: lock the left button down
+                            // until the next tap, so long drags do not run out of screen.
+                            dragLocked = true
+                            dragMarker.visibility = View.VISIBLE
+                        } else {
+                            dragging = true
+                        }
                         session.sendMouseButton(MOUSE_LEFT, true, normX(downX), normY(downY))
                     }
                     session.sendMouseMove(normX(event.x), normY(event.y))
@@ -640,7 +775,9 @@ class SessionActivity : Activity() {
                 gestureMode = MODE_NONE
             }
             MotionEvent.ACTION_UP -> {
-                if (!multiTouch && !dragging) {
+                if (dragLocked) {
+                    // Keep the left button down until the next tap.
+                } else if (!multiTouch && !dragging) {
                     val nx = normX(downX)
                     val ny = normY(downY)
                     val duration = event.eventTime - downTime
@@ -658,8 +795,12 @@ class SessionActivity : Activity() {
                 gestureMode = MODE_NONE
             }
             MotionEvent.ACTION_CANCEL -> {
-                if (dragging) {
+                if (dragging || dragLocked) {
                     session.sendMouseButton(MOUSE_LEFT, false, normX(lastX), normY(lastY))
+                }
+                if (dragLocked) {
+                    dragLocked = false
+                    dragMarker.visibility = View.GONE
                 }
                 dragging = false
                 multiTouch = false
@@ -737,7 +878,16 @@ class SessionActivity : Activity() {
             cm.unregisterNetworkCallback(networkCallback)
         } catch (_: Exception) {
         }
-        if (::session.isInitialized) session.stop()
+        if (::session.isInitialized) {
+            if (dragLocked) {
+                try {
+                    session.sendMouseButton(MOUSE_LEFT, false, normX(lastX), normY(lastY))
+                } catch (_: Exception) {
+                }
+                dragLocked = false
+            }
+            session.stop()
+        }
         stopKeepAlive()
     }
 }
