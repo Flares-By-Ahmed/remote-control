@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.0 — unreleased
+## 0.8.0 — 2026-12-28
 
 - **Input resend timer (#48):** `RemoteSession.inputLoop()` now uses
   `max(30 ms, ping RTT)` (`inputResendNs()`) so a slow link does not send every
