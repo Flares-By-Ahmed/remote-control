@@ -164,6 +164,8 @@ class Host:
         # True while the phone has no input (T_IDLE). The video loop then
         # stops capturing and encoding until input or T_IDLE(0) comes back.
         self._idle = False
+        # Last auto-update message, shown in the tray menu when set.
+        self.update_message: Optional[str] = None
 
         # Basic online guessing defence: after repeated failed HELLO opens from
         # one address, ignore it for a while. Offline guessing is stopped by
@@ -215,6 +217,8 @@ class Host:
         self._keyframe_lock = threading.Lock()
         self._keyframe_wanted = True
         self._cursor = (0, 0)
+        # Tray "pause control": frames and input injection hold until resumed.
+        self._paused = False
 
         self._input_q: "queue.Queue" = queue.Queue(maxsize=2048)
         self._deduper = InputDeduper()
@@ -345,6 +349,23 @@ class Host:
             "mac": (self.cfg.mac or lan_mac()).lower(),
             "helper_port": self.helper_port,
         }
+
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    def set_paused(self, paused: bool) -> bool:
+        """Pause or resume video and input injection. True if it changed."""
+        paused = bool(paused)
+        if self._paused == paused:
+            return False
+        self._paused = paused
+        if not paused:
+            with self._keyframe_lock:
+                self._keyframe_wanted = True
+        if self.cfg.verbose:
+            print(f"[host] control {'paused' if paused else 'resumed'}", flush=True)
+        return True
 
     def _close_session(self) -> None:
         with self._state_lock:
@@ -605,6 +626,9 @@ class Host:
                 event = self._input_q.get(timeout=0.05)
             except queue.Empty:
                 continue
+            if event.type != EV_CLOSE and self._paused:
+                # Paused from the tray: drop input until resume.
+                continue
             try:
                 self.injector.apply(event)
                 self.inputs_applied += 1
@@ -685,10 +709,10 @@ class Host:
             if not has_client:
                 time.sleep(0.005)
                 continue
-            if self._idle:
-                # Idle-aware streaming: the phone has no input, so do not
-                # capture or encode. The next input or T_IDLE(0) resumes with
-                # a keyframe.
+            if self._idle or self._paused:
+                # Idle streaming (no input from the phone) or pause control
+                # from the tray: do not capture or encode. Input or resume
+                # sends a keyframe.
                 time.sleep(0.005)
                 continue
 
@@ -763,6 +787,7 @@ class Host:
                 "avg_encode_ms": round(self.encode_ms_total / fs, 3) if fs else 0.0,
                 "avg_capture_ms": round(self.capture_ms_total / fs, 3) if fs else 0.0,
                 "keyframes_sent": self.keyframes_sent,
+                "paused": self._paused,
                 "inputs_applied": self.inputs_applied,
                 "inputs_duplicate": self.inputs_duplicate,
                 "inputs_detail": dict(self.input_detail),
