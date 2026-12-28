@@ -115,6 +115,13 @@ class RemoteSession(
     private val adaptLock = Any()
     private var adaptReceived = 0
     private var adaptLost = 0
+    // Private mode (#51): set by the phone, echoed by the host (a stop from the
+    // laptop also updates this).
+    @Volatile
+    var privateMode = false
+        private set
+    @Volatile
+    private var pendingPrivate: Boolean? = null
 
     private class PendingInput(
         val payload: ByteArray,
@@ -161,6 +168,12 @@ class RemoteSession(
     fun sendKey(keysym: Int, pressed: Boolean, modifiers: Int = 0) =
         sendInput { seq -> encodeInputKey(seq, keysym, pressed, modifiers) }
     fun sendText(text: String) = sendInput { seq -> encodeInputText(seq, text) }
+
+    /** Turn private mode on or off on the host (blank screen + mute).
+     *  Queued for the input thread, like sendQuality. */
+    fun setPrivate(on: Boolean) {
+        pendingPrivate = on
+    }
 
     /** Ask the host for a new video fps and bitrate (bits/s).
      *  Called from the UI thread: the packet is queued and sent by the
@@ -377,6 +390,13 @@ class RemoteSession(
                 // hostTime ~= clientTime + (hostNow - (clientSent + rtt/2))
                 clockOffsetNs = hostNowNs + rttNs / 2 - recvNs
             }
+            T_PRIVATE -> if (payload.size >= 1) {
+                try {
+                    privateMode = unpackPrivate(payload)
+                    pendingPrivate = null
+                } catch (_: Exception) {
+                }
+            }
             T_CURSOR -> cursorUpdates += 1
         }
     }
@@ -513,6 +533,14 @@ class RemoteSession(
             } catch (_: InterruptedException) {
                 break
             }
+            val priv = pendingPrivate
+            if (priv != null) {
+                pendingPrivate = null
+                try {
+                    sendRaw(c2h.seal(T_PRIVATE, packPrivate(priv)))
+                } catch (_: Exception) {
+                }
+            }
             val quality = pendingQuality
             if (quality != null) {
                 pendingQuality = null
@@ -580,7 +608,7 @@ class RemoteSession(
             append("ping %.2f ms  input rtt %.2f ms\n".format(pingMs, rttP50))
             append("decode p50 %.2f ms  e2e p50 %.2f ms\n".format(decP50, e2eP50))
             append("%.0fx%.0f@%d  cursor %d  decErr %d".format(screenWidth.toDouble(), screenHeight.toDouble(), screenFps, cursorUpdates, decodeErrors))
-            append("  path %s%s".format(if (path.isEmpty()) "?" else path, if (idle) "  idle" else ""))
+            append("  path %s%s%s".format(if (path.isEmpty()) "?" else path, if (idle) "  idle" else "", if (privateMode) "  private" else ""))
         }
         listener.onStats(text)
     }
