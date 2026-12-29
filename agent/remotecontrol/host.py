@@ -841,6 +841,9 @@ class Host:
             cap_t0 = time.monotonic_ns()
             try:
                 frame = self.capture.grab()
+                # Convert here, not in the video loop, so the video loop only
+                # encodes and sends. The conversion is part of capture time.
+                frame = self.encoder.prepare(frame)
             except Exception as exc:
                 if self._stop.is_set():
                     break
@@ -964,7 +967,7 @@ class Host:
                 self.encoder.force_keyframe()
 
             enc_t0 = time.monotonic_ns()
-            packets = self.encoder.encode(frame)
+            packets = self.encoder.encode(frame, prepared=True)
             enc_t1 = time.monotonic_ns()
             if not packets:
                 continue
