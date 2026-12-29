@@ -17,7 +17,6 @@ from fractions import Fraction
 from typing import List, Optional
 
 import av
-import cv2
 import numpy as np
 
 # Encoder names -> low-latency options. Only the options listed for each
@@ -62,6 +61,15 @@ ENCODER_OPTIONS = {
 # h264_mf is left out on purpose: its keyframes did not decode alone in the
 # test on this laptop (it needs extradata/delay). It stays available by name.
 AUTO_ORDER = ("h264_nvenc", "h264_qsv", "h264_amf")
+
+
+def _cv2():
+    """OpenCV if it is installed (it comes with `dxcam[cv2]` on Windows)."""
+    try:
+        import cv2  # type: ignore
+    except ImportError:
+        return None
+    return cv2
 
 
 class H264Encoder:
@@ -191,7 +199,9 @@ class H264Encoder:
             # Already converted, or not the size this encoder was built for.
             return frame_bgr
         if self.name == "libx264" and self.width % 2 == 0 and self.height % 2 == 0:
-            return cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2YUV_I420)
+            cv2 = _cv2()
+            if cv2 is not None:
+                return cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2YUV_I420)
         return frame_bgr
 
     def encode(self, frame: np.ndarray) -> List[bytes]:
