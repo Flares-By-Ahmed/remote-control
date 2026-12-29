@@ -248,6 +248,8 @@ class Host:
         # Guards self.injector: the input thread must not use an injector
         # after a monitor switch closes it (#64).
         self._injector_lock = threading.Lock()
+        # Guards capture, prepare and the encoder against a monitor switch.
+        self._pipeline_lock = threading.Lock()
         self._cursor = (0, 0)
         # Tray "pause control": frames and input injection hold until resumed.
         self._paused = False
@@ -839,29 +841,31 @@ class Host:
                 time.sleep(0.005)
                 continue
             cap_t0 = time.monotonic_ns()
-            try:
-                frame = self.capture.grab()
-                # Convert here, not in the video loop, so the video loop only
-                # encodes and sends. The conversion is part of capture time.
-                frame = self.encoder.prepare(frame)
-            except Exception as exc:
-                if self._stop.is_set():
-                    break
-                # A capture error (for example DXGI access lost) must not
-                # end the host. Rebuild the capture and keep serving.
-                self._restart_capture(exc)
-                continue
-            cap_t1 = time.monotonic_ns()
-            # Keep only the newest frame: if the encoder is behind, drop the
-            # older frame instead of queueing latency.
-            try:
-                self._capture_q.get_nowait()
-            except queue.Empty:
-                pass
-            try:
-                self._capture_q.put_nowait((frame, cap_t0, cap_t1))
-            except queue.Full:
-                pass
+            with self._pipeline_lock:
+                try:
+                    frame = self.capture.grab()
+                    # Convert here, not in the video loop, so the video loop
+                    # only encodes and sends. The conversion is part of
+                    # capture time.
+                    frame = self.encoder.prepare(frame)
+                except Exception as exc:
+                    if self._stop.is_set():
+                        break
+                    # A capture error (for example DXGI access lost) must not
+                    # end the host. Rebuild the capture and keep serving.
+                    self._restart_capture(exc)
+                    continue
+                cap_t1 = time.monotonic_ns()
+                # Keep only the newest frame: if the encoder is behind, drop
+                # the older frame instead of queueing latency.
+                try:
+                    self._capture_q.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    self._capture_q.put_nowait((frame, cap_t0, cap_t1))
+                except queue.Full:
+                    pass
 
     def _restart_capture(self, exc: Exception) -> None:
         """Build a new capture source after an error, keeping the stream size."""
@@ -967,7 +971,7 @@ class Host:
                 self.encoder.force_keyframe()
 
             enc_t0 = time.monotonic_ns()
-            packets = self.encoder.encode(frame, prepared=True)
+            packets = self.encoder.encode(frame)
             enc_t1 = time.monotonic_ns()
             if not packets:
                 continue
@@ -1046,9 +1050,13 @@ class Host:
                           "The current monitor stays shared; pick it again to retry.", flush=True)
             self._send_monitors_result()
             return
-        self.capture, self.encoder = new_cap, new_enc
-        self.width, self.height = new_cap.width, new_cap.height
-        self._monitor = index
+        # The capture thread must not convert with the old encoder or leave a
+        # frame of the old size in the queue.
+        with self._pipeline_lock:
+            self.capture, self.encoder = new_cap, new_enc
+            self.width, self.height = new_cap.width, new_cap.height
+            self._monitor = index
+            self._drain_capture_q()
         # Swap and close the old injector under the lock, so the input
         # thread cannot call apply() on it after close().
         with self._injector_lock:

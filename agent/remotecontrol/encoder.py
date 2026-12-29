@@ -187,18 +187,20 @@ class H264Encoder:
         inside libav takes about 8 ms for a 1080p frame. The host calls this
         on the capture thread, so the video loop only encodes.
         """
+        if frame_bgr.ndim == 2 or frame_bgr.shape[:2] != (self.height, self.width):
+            # Already converted, or not the size this encoder was built for.
+            return frame_bgr
         if self.name == "libx264" and self.width % 2 == 0 and self.height % 2 == 0:
             return cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2YUV_I420)
         return frame_bgr
 
-    def encode(self, frame_bgr: np.ndarray, prepared: bool = False) -> List[bytes]:
-        if not prepared:
-            frame_bgr = self.prepare(frame_bgr)
-        if frame_bgr.ndim == 2:
+    def encode(self, frame: np.ndarray) -> List[bytes]:
+        frame = self.prepare(frame)
+        if frame.ndim == 2:
             # yuv420p from prepare(): a flat I420 array.
-            vf = av.VideoFrame.from_ndarray(frame_bgr, format="yuv420p")
+            vf = av.VideoFrame.from_ndarray(frame, format="yuv420p")
         else:
-            vf = av.VideoFrame.from_ndarray(frame_bgr, format="bgr24")
+            vf = av.VideoFrame.from_ndarray(frame, format="bgr24")
             if self.name != "libx264":
                 # Hardware encoders take NV12; swscale converts and uploads.
                 vf = vf.reformat(format="nv12")
