@@ -1,6 +1,10 @@
 """Capture, encoder and decoder tests."""
 from __future__ import annotations
 
+import subprocess
+import sys
+from pathlib import Path
+
 import numpy as np
 
 from remotecontrol.capture import SyntheticCapture, create_capture
@@ -67,3 +71,31 @@ def test_idr_detection_small_start_code():
     assert _contains_idr(b"\x00\x00\x01\x65" + b"junk") is True
     assert _contains_idr(b"\x00\x00\x00\x01\x41" + b"junk") is False
     assert _contains_idr(b"") is False
+
+
+def test_encoder_imports_without_cv2():
+    # Linux CI does not install OpenCV. Simulate that in a fresh process, so
+    # the import cannot depend on cv2 being present.
+    code = (
+        "import sys\n"
+        "class Block:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'cv2':\n"
+        "            raise ModuleNotFoundError(\"No module named 'cv2'\")\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, Block())\n"
+        "import numpy as np\n"
+        "from remotecontrol.encoder import H264Encoder\n"
+        "enc = H264Encoder.__new__(H264Encoder)\n"
+        "enc.width, enc.height, enc.name = 4, 4, 'libx264'\n"
+        "frame = np.zeros((4, 4, 3), dtype=np.uint8)\n"
+        "assert enc.prepare(frame) is frame\n"
+    )
+    agent_dir = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(agent_dir),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
