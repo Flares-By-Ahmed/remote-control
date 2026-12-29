@@ -555,7 +555,8 @@ class Host:
             self._hello_blocked_until[ip] = now + 60.0
             q.clear()
             if self.cfg.verbose:
-                print(f"[host] too many failed pairing attempts from {ip}; blocked for 60 s")
+                print(f"[host] too many failed pairing attempts from {ip}; blocked for 60 s. "
+                      "Wait a minute, then check the pairing code on the phone.")
 
     def _net_loop(self) -> None:
         while not self._stop.is_set():
@@ -768,7 +769,8 @@ class Host:
                     self.clipboard_sets += 1
                 except ClipboardError as exc:
                     if self.cfg.verbose:
-                        print(f"[host] clipboard set failed: {exc}", flush=True)
+                        print(f"[host] clipboard set failed: {exc}. "
+                              "Check the clipboard works on the laptop, then try again.", flush=True)
             else:
                 try:
                     data = truncate_utf8(self.clipboard.read())
@@ -777,7 +779,8 @@ class Host:
                 except ClipboardError as exc:
                     payload = pack_clipboard_data(CLIPBOARD_STATUS_ERROR, "")
                     if self.cfg.verbose:
-                        print(f"[host] clipboard get failed: {exc}", flush=True)
+                        print(f"[host] clipboard get failed: {exc}. "
+                              "Check the clipboard works on the laptop, then try again.", flush=True)
                 self._send_control(T_CLIPBOARD_DATA, payload)
 
     # -- power actions (#50) ------------------------------------------------
@@ -908,7 +911,8 @@ class Host:
                 old.close()
             except Exception as exc:
                 if self.cfg.verbose:
-                    print(f"[host] quality change failed: {exc!r}", flush=True)
+                    print(f"[host] quality change failed: {exc!r}. "
+                          "The old quality stays; try the change again.", flush=True)
         with self._keyframe_lock:
             self._keyframe_wanted = True
         if self.cfg.verbose:
@@ -931,7 +935,8 @@ class Host:
             )
         except Exception as exc:
             if self.cfg.verbose:
-                print(f"[host] monitor change failed: {exc!r}", flush=True)
+                print(f"[host] monitor change failed: {exc!r}. "
+                          "The current monitor stays shared; pick it again to retry.", flush=True)
             self._send_monitors_result()
             return
         old_cap, old_enc, old_inj = self.capture, self.encoder, self.injector
@@ -947,7 +952,8 @@ class Host:
         except Exception as exc:
             new_cap.close()
             if self.cfg.verbose:
-                print(f"[host] monitor change failed: {exc!r}", flush=True)
+                print(f"[host] monitor change failed: {exc!r}. "
+                          "The current monitor stays shared; pick it again to retry.", flush=True)
             self._send_monitors_result()
             return
         self.capture, self.encoder = new_cap, new_enc

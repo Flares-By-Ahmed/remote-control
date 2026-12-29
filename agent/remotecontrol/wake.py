@@ -184,7 +184,8 @@ class WakeHelper:
         if port is None:
             saved = int(info.get("helper_port") or 0)
             if saved == 0:
-                raise ValueError("helper_port is 0 in pairing.json (helper off)")
+                raise ValueError("helper_port is 0 in pairing.json (helper off). "
+                             "Set a helper_port in pairing.json, or start the host once to save one.")
             port = saved
         self.sock = self._open_socket(port)
         self.address = self.sock.getsockname()
@@ -273,7 +274,8 @@ class WakeHelper:
             new_sock = self._open_socket(port)
         except OSError as exc:
             if self.verbose:
-                print(f"[helper] cannot listen on helper_port {port}: {exc}", flush=True)
+                print(f"[helper] cannot listen on helper_port {port}: {exc}. "
+                      "Check no other helper is running, then restart the helper.", flush=True)
             return False
         old, self.sock = self.sock, new_sock
         self.address = new_sock.getsockname()
