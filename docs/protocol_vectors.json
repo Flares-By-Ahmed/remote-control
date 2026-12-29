@@ -23,6 +23,8 @@
   "input_close": "0c00000006",
   "idle_idle": "01",
   "idle_active": "00",
+  "monitors_select": "01",
+  "monitors_result": "00028007380401000aa00500",
   "clipboard_set": "686920e29c93",
   "clipboard_data_ok": "006c6170746f70207465787420e29c93",
   "clipboard_data_error": "01",

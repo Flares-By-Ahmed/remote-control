@@ -311,6 +311,15 @@ class SessionActivity : Activity() {
                     .show()
             }
         }
+        // Share screen (#64): list the laptop monitors and pick one.
+        findViewById<Button>(R.id.shareScreenButton).setOnClickListener {
+            if (!connected) {
+                Toast.makeText(this, "Not connected yet.", Toast.LENGTH_SHORT).show()
+            } else {
+                monitorPickerPending = true
+                session.requestMonitors()
+            }
+        }
         findViewById<Button>(R.id.escButton).setOnClickListener {
             sendKeyWithModifiers(KEY_ESCAPE)
         }
@@ -497,6 +506,9 @@ class SessionActivity : Activity() {
         }
     }
 
+    /** True while a "Screens" tap waits for the monitor list. */
+    private var monitorPickerPending = false
+
     private val sessionListener = object : RemoteSession.Listener {
         override fun onConnected(width: Int, height: Int, fps: Int, handshakeMs: Double) {
             mainHandler.post {
@@ -539,6 +551,40 @@ class SessionActivity : Activity() {
                 val note = if (text.isEmpty()) "Laptop clipboard is empty."
                 else "Laptop clipboard copied to the phone (${text.length} characters)."
                 Toast.makeText(this@SessionActivity, note, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        override fun onMonitors(current: Int, monitors: List<MonitorInfo>) {
+            mainHandler.post {
+                if (destroyed) return@post
+                val picked = monitors.getOrNull(current)
+                if (picked != null && (picked.width != videoW || picked.height != videoH)) {
+                    videoW = picked.width
+                    videoH = picked.height
+                    fitVideo()
+                }
+                if (!monitorPickerPending) {
+                    Toast.makeText(
+                        this@SessionActivity,
+                        "Sharing monitor ${current + 1} (${picked?.width ?: 0}x${picked?.height ?: 0}).",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    return@post
+                }
+                monitorPickerPending = false
+                val labels = monitors.map { m ->
+                    val name = "Monitor ${m.index + 1} — ${m.width}x${m.height}" +
+                        if (m.primary) " (main)" else "" +
+                        if (m.index == current) "  ✓" else ""
+                    name
+                }.toTypedArray()
+                AlertDialog.Builder(this@SessionActivity)
+                    .setTitle("Share screen")
+                    .setItems(labels) { _, which ->
+                        if (which != current) session.selectMonitor(which)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
             }
         }
 
