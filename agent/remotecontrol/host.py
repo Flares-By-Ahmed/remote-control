@@ -240,6 +240,9 @@ class Host:
         self.h2c: Optional[SecureChannel] = None
         self._keyframe_lock = threading.Lock()
         self._keyframe_wanted = True
+        # Guards self.injector: the input thread must not use an injector
+        # after a monitor switch closes it (#64).
+        self._injector_lock = threading.Lock()
         self._cursor = (0, 0)
         # Tray "pause control": frames and input injection hold until resumed.
         self._paused = False
@@ -694,7 +697,8 @@ class Host:
                 # Paused from the tray: drop input until resume.
                 continue
             try:
-                self.injector.apply(event)
+                with self._injector_lock:
+                    self.injector.apply(event)
                 self.inputs_applied += 1
                 self._count_input(event)
             except Exception as exc:
@@ -815,9 +819,11 @@ class Host:
             if self._pending_quality is not None:
                 self._apply_quality(*self._pending_quality)
                 self._pending_quality = None
-            if self._pending_monitor is not None:
-                self._apply_monitor(self._pending_monitor)
+            pending_monitor = self._pending_monitor
+            if pending_monitor is not None:
+                # Clear first so a pick made during the switch is not lost.
                 self._pending_monitor = None
+                self._apply_monitor(pending_monitor)
             if self._quality_fps < self.cfg.fps:
                 now = time.monotonic()
                 if now - self._last_frame_at < 1.0 / self._quality_fps - 0.003:
@@ -911,12 +917,16 @@ class Host:
                 print(f"[host] monitor change failed: {exc!r}", flush=True)
             self._send_monitors_result()
             return
-        self.capture, self.encoder, self.injector = new_cap, new_enc, new_inj
+        self.capture, self.encoder = new_cap, new_enc
         self.width, self.height = new_cap.width, new_cap.height
         self._monitor = index
+        # Swap and close the old injector under the lock, so the input
+        # thread cannot call apply() on it after close().
+        with self._injector_lock:
+            self.injector = new_inj
+            old_inj.close()
         old_enc.close()
         old_cap.close()
-        old_inj.close()
         with self._keyframe_lock:
             self._keyframe_wanted = True
         if self.cfg.verbose:
