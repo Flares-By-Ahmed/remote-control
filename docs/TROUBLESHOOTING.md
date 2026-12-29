@@ -74,9 +74,17 @@ AC sleep timeouts in one step. The manual way is below.
 1. Open a normal PowerShell in the repository folder and register the task:
 
    ```powershell
-   $wd = (Resolve-Path scripts\watchdog.ps1).Path
-   schtasks /Create /TN "RemoteControl watchdog" /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$wd`"" /SC MINUTE /MO 5 /RL LIMITED /F
+   $wd = (Resolve-Path scripts\watchdog_hidden.vbs).Path
+   schtasks /Create /TN "RemoteControl watchdog" /TR "wscript.exe `"$wd`"" /SC MINUTE /MO 5 /RL LIMITED /F
+   $s = New-ScheduledTaskSettingsSet -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
+   Set-ScheduledTask -TaskName "RemoteControl watchdog" -Settings $s
    ```
+
+   The task calls `wscript.exe` (a window program), not `powershell.exe`,
+   so no console window shows on the screen. The launcher
+   `scripts/watchdog_hidden.vbs` then runs `scripts/watchdog.ps1` hidden.
+   If you registered the task with an older command, delete it and add it
+   again with the commands above.
 
    The task runs only while you are logged in. If you move the repository,
    run this command again from the new folder.
