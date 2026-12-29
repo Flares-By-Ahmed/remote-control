@@ -396,6 +396,11 @@ class Host:
         }
 
     @property
+    def stopped(self) -> bool:
+        """True after stop() or after a client close with stop_on_close."""
+        return self._stop.is_set()
+
+    @property
     def paused(self) -> bool:
         return self._paused
 

@@ -237,7 +237,7 @@ def cmd_host(args) -> int:
         end = time.monotonic() + args.duration if args.duration > 0 else None
         while True:
             time.sleep(1.0)
-            if stop_event.is_set() or restart_event.is_set():
+            if stop_event.is_set() or restart_event.is_set() or host.stopped:
                 break
             if pairing_path is not None and sync_pairing(host, pairing_path):
                 info = host.pairing_info()
