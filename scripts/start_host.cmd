@@ -27,9 +27,8 @@ set "HELPER_FLAG="
 if exist "%HELPER_OFF%" set "HELPER_FLAG=--no-helper"
 
 rem Wake helper on UDP 47822: a normal user process, no window, no admin.
-if not exist "%HELPER_OFF%" (
-  start "" /b "%ROOT%\.venv\Scripts\python.exe" -u -m remotecontrol helper >> "%HLOG%" 2>&1
-)
+rem It starts in its own hidden process, so it stays up when the host exits.
+if not exist "%HELPER_OFF%" start "" /b wscript //nologo "%ROOT%\scripts\helper_hidden.vbs"
 
 rem Use --capture auto so the host falls back to mss when DXGI is not available.
 "%ROOT%\.venv\Scripts\python.exe" -u -m remotecontrol host --bind 0.0.0.0 --port 47800 --fps 60 --capture auto --injector win %HELPER_FLAG% >> "%LOG%" 2>&1
