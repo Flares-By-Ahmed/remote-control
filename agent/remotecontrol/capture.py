@@ -147,6 +147,41 @@ class DxgiCapture(CaptureSource):
         return self._last
 
 
+def list_monitors(
+    backend: str = "auto",
+    width: int = 1280,
+    height: int = 720,
+) -> list:
+    """List the shareable monitors: [{"width", "height", "primary"}, ...].
+
+    The index in the list is the monitor number for create_capture(). The
+    first monitor is the main screen when the system tells us (mss has no
+    primary flag, so it uses 0). Falls back to one monitor of the given size.
+    """
+    backend = (backend or "auto").lower()
+    if backend != "synthetic":
+        try:
+            import mss  # type: ignore
+
+            sct = mss.mss()
+            try:
+                found = [
+                    {
+                        "width": int(m["width"]),
+                        "height": int(m["height"]),
+                        "primary": i == 0,
+                    }
+                    for i, m in enumerate(sct.monitors[1:])
+                ]
+            finally:
+                sct.close()
+            if found:
+                return found
+        except Exception:
+            pass
+    return [{"width": width, "height": height, "primary": True}]
+
+
 def create_capture(
     backend: str = "auto",
     width: int = 1280,

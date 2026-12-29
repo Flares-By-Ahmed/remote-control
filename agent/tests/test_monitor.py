@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+import time
 import types
 
 import numpy as np
@@ -9,10 +10,12 @@ import pytest
 
 from remotecontrol import __main__ as cli
 from remotecontrol import capture
-from remotecontrol.capture import MonitorError, create_capture
+from remotecontrol.capture import MonitorError, create_capture, list_monitors
+from remotecontrol.client import PhoneClient
 from remotecontrol.host import Host, HostConfig
 from remotecontrol.injector import X11Xdotool, screen_point, virtual_desk
 from remotecontrol.inputs import InputEvent
+
 
 # The external screen stands left of the laptop screen and a little higher, so
 # its place has negative coordinates, as Windows gives them.
@@ -23,6 +26,9 @@ DESK = {"left": -2560, "top": -200, "width": 4480, "height": 1440}
 
 class FakeMss:
     monitors = [DESK, LAPTOP, EXTERNAL]
+
+    def grab(self, region):
+        return np.zeros((region["height"], region["width"], 4), dtype=np.uint8)
 
     def close(self) -> None:
         pass
@@ -112,3 +118,55 @@ def test_host_option(two_monitors, monkeypatch, capsys):
 
     assert cli.main(args + ["--monitor", "2"]) == 2
     assert "--monitor" in capsys.readouterr().out
+
+
+def test_list_monitors(two_monitors):
+    mons = list_monitors("mss")
+    assert mons == [
+        {"width": 1920, "height": 1080, "primary": True},
+        {"width": 2560, "height": 1440, "primary": False},
+    ]
+    # The synthetic capture has no screens: report its own size.
+    assert list_monitors("synthetic", 800, 600) == [
+        {"width": 800, "height": 600, "primary": True}
+    ]
+
+
+def test_phone_lists_and_picks_a_monitor(two_monitors):
+    host = Host(HostConfig(
+        port=0, capture="mss", injector="recording", encoder="libx264",
+        verbose=False, lan_beacon=False,
+    ))
+    def poll_until(cond):
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            c.poll(0.05)
+            if cond():
+                return True
+        return False
+
+    try:
+        host.start()
+        c = PhoneClient("127.0.0.1", host.address[1], host.code, host.host_id.hex(), decode=False)
+        assert c.connect(3.0)
+        assert (host.width, host.height) == (1920, 1080)
+        c.request_monitors()
+        assert poll_until(lambda: c.monitors is not None)
+        current, mons = c.monitors
+        assert current == 0
+        assert mons == [(1920, 1080, True), (2560, 1440, False)]
+
+        c.select_monitor(1)
+        assert poll_until(lambda: c.monitors is not None and c.monitors[0] == 1)
+        assert (host.width, host.height) == (2560, 1440)
+        assert c.monitors[1] == [(1920, 1080, True), (2560, 1440, False)]
+        assert host._monitor == 1
+        # A bad index leaves the current monitor in place.
+        c.monitors = None
+        c.select_monitor(5)
+        assert poll_until(lambda: c.monitors is not None)
+        assert c.monitors[0] == 1
+        assert (host.width, host.height) == (2560, 1440)
+        c.close()
+    finally:
+        host.stop()

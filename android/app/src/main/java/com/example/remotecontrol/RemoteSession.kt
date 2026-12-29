@@ -43,6 +43,9 @@ class RemoteSession(
         /** Reply to requestRotateCode(): the new pairing code. */
         fun onRotateCodeResult(newCode: String)
 
+        /** Reply to requestMonitors() or selectMonitor(): current index and list. */
+        fun onMonitors(current: Int, monitors: List<MonitorInfo>)
+
         /** retryable=false means the pair was rejected (bad code/host id): do
          *  not retry, because every failed HELLO counts toward the host's
          *  lockout after 10 failures in 60 s. */
@@ -156,6 +159,11 @@ class RemoteSession(
 
     @Volatile
     private var pendingRotateCode = false
+    // Monitors (#64): set by the UI thread, sent by the input thread.
+    @Volatile
+    private var pendingMonitorsList = false
+    @Volatile
+    private var pendingMonitorSelect: Int? = null
 
     private class PendingInput(
         val payload: ByteArray,
@@ -227,6 +235,18 @@ class RemoteSession(
      *  Called from the UI thread: queued for the input thread. */
     fun requestRotateCode() {
         pendingRotateCode = true
+    }
+
+    /** Ask the host for its monitor list. The reply comes to onMonitors().
+     *  Called from the UI thread: queued for the input thread. */
+    fun requestMonitors() {
+        pendingMonitorsList = true
+    }
+
+    /** Ask the host to share monitor `index`. The reply comes to onMonitors()
+     *  and the next keyframe has the new size. Called from the UI thread. */
+    fun selectMonitor(index: Int) {
+        pendingMonitorSelect = index
     }
 
     /** Ask the host for a new video fps and bitrate (bits/s).
@@ -495,6 +515,23 @@ class RemoteSession(
                 } catch (_: Exception) {
                 }
             }
+            T_MONITORS_RESULT -> {
+                try {
+                    val (current, monitors) = unpackMonitorsResult(payload)
+                    val changed = monitors.getOrNull(current)?.let {
+                        it.width != screenWidth || it.height != screenHeight
+                    } ?: false
+                    if (changed) {
+                        // The host now shares another monitor: restart the
+                        // decoder at its size; the host sends a keyframe.
+                        screenWidth = monitors[current].width
+                        screenHeight = monitors[current].height
+                        recoverDecoder()
+                    }
+                    listener.onMonitors(current, monitors)
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
@@ -665,6 +702,21 @@ class RemoteSession(
                 pendingRotateCode = false
                 try {
                     sendRaw(c2h.seal(T_ROTATE_CODE, ByteArray(0)))
+                } catch (_: Exception) {
+                }
+            }
+            if (pendingMonitorsList) {
+                pendingMonitorsList = false
+                try {
+                    sendRaw(c2h.seal(T_MONITORS, ByteArray(0)))
+                } catch (_: Exception) {
+                }
+            }
+            val monitorPick = pendingMonitorSelect
+            if (monitorPick != null) {
+                pendingMonitorSelect = null
+                try {
+                    sendRaw(c2h.seal(T_MONITORS, packMonitorSelect(monitorPick)))
                 } catch (_: Exception) {
                 }
             }
