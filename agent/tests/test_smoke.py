@@ -7,10 +7,15 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 from remotecontrol.client import PhoneClient
 
 
+@pytest.mark.real_kdf
 def test_host_cli_streams_frames_to_loopback_client():
+    # The host runs in a child process with the real PBKDF2 rounds. Keep the
+    # real rounds here too, so both sides derive the same key.
     agent_dir = Path(__file__).resolve().parents[1]
     proc = subprocess.Popen(
         [
