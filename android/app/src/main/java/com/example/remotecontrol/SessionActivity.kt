@@ -202,7 +202,7 @@ class SessionActivity : Activity() {
         try {
             session = createSession()
         } catch (e: Exception) {
-            statsText.text = "Bad connection settings: ${e.message}"
+            statsText.text = "Bad connection settings: ${e.message}\nGo back and check the address, code and host id."
             return
         }
 
@@ -276,9 +276,9 @@ class SessionActivity : Activity() {
             val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }
                 ?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
             if (text.isEmpty()) {
-                Toast.makeText(this, "Phone clipboard is empty.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Phone clipboard is empty. Copy some text first, then try again.", Toast.LENGTH_SHORT).show()
             } else if (!connected) {
-                Toast.makeText(this, "Not connected yet.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Not connected yet. Wait for the laptop screen, then try again.", Toast.LENGTH_LONG).show()
             } else {
                 session.sendClipboardText(text)
                 val tooLong = text.toByteArray(Charsets.UTF_8).size > CLIPBOARD_MAX_BYTES
@@ -289,7 +289,7 @@ class SessionActivity : Activity() {
         // Get clip: ask the laptop for its clipboard text and copy it here.
         findViewById<Button>(R.id.getClipboardButton).setOnClickListener {
             if (!connected) {
-                Toast.makeText(this, "Not connected yet.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Not connected yet. Wait for the laptop screen, then try again.", Toast.LENGTH_LONG).show()
             } else {
                 session.requestClipboard()
                 Toast.makeText(this, "Asking the laptop for its clipboard...", Toast.LENGTH_SHORT).show()
@@ -298,7 +298,7 @@ class SessionActivity : Activity() {
         // Rotate the pairing code on the laptop; the new code comes back here.
         findViewById<Button>(R.id.rotateCodeButton).setOnClickListener {
             if (!connected) {
-                Toast.makeText(this, "Not connected yet.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Not connected yet. Wait for the laptop screen, then try again.", Toast.LENGTH_LONG).show()
             } else {
                 AlertDialog.Builder(this)
                     .setTitle("Rotate pairing code?")
@@ -314,7 +314,7 @@ class SessionActivity : Activity() {
         // Power menu (#50): lock, sign out, sleep, restart. Each asks to confirm.
         findViewById<Button>(R.id.powerButton).setOnClickListener {
             if (!connected) {
-                Toast.makeText(this, "Not connected yet.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Not connected yet. Wait for the laptop screen, then try again.", Toast.LENGTH_LONG).show()
             } else {
                 showPowerMenu()
             }
@@ -322,7 +322,7 @@ class SessionActivity : Activity() {
         // Share screen (#64): list the laptop monitors and pick one.
         findViewById<Button>(R.id.shareScreenButton).setOnClickListener {
             if (!connected) {
-                Toast.makeText(this, "Not connected yet.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Not connected yet. Wait for the laptop screen, then try again.", Toast.LENGTH_LONG).show()
             } else {
                 monitorPickerPending = true
                 session.requestMonitors()
@@ -584,7 +584,7 @@ class SessionActivity : Activity() {
                 }
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.setPrimaryClip(ClipData.newPlainText("laptop clipboard", text))
-                val note = if (text.isEmpty()) "Laptop clipboard is empty."
+                val note = if (text.isEmpty()) "Laptop clipboard is empty. Copy some text on the laptop first."
                 else "Laptop clipboard copied to the phone (${text.length} characters)."
                 Toast.makeText(this@SessionActivity, note, Toast.LENGTH_SHORT).show()
             }
@@ -602,8 +602,8 @@ class SessionActivity : Activity() {
                 }
                 val note = when (status) {
                     POWER_OK -> "$name sent to the laptop."
-                    POWER_NOT_SUPPORTED -> "$name is not supported on the laptop's system."
-                    else -> "$name failed on the laptop."
+                    POWER_NOT_SUPPORTED -> "$name is not supported on the laptop's system. Try another action."
+                    else -> "$name failed on the laptop. Check the laptop, then try again."
                 }
                 Toast.makeText(this@SessionActivity, note, Toast.LENGTH_LONG).show()
             }
@@ -719,13 +719,13 @@ class SessionActivity : Activity() {
         }
         val surface = surfaceView.holder.surface
         if (!sessionStarted || surface == null || !surface.isValid) {
-            scheduleReconnect("screen not ready")
+            scheduleReconnect("screen not ready. Keep the app open.")
             return
         }
         try {
             session = createSession()
         } catch (e: Exception) {
-            statsText.text = "Bad connection settings: ${e.message}"
+            statsText.text = "Bad connection settings: ${e.message}\nGo back and check the address, code and host id."
             return
         }
         statsText.text = "Reconnecting..."

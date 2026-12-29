@@ -422,7 +422,7 @@ class RemoteSession(
                 }
                 Handshake.TIMEOUT -> {
                     // No answer: host down, wrong address or no network. Retry.
-                    listener.onError("No answer from the host at $hostAddress:${directSocket.port}. Retrying...", true)
+                    listener.onError("No answer from the host at $hostAddress:${directSocket.port}. Check the laptop is on and on the same Wi-Fi. Retrying...", true)
                     return
                 }
             }
@@ -445,7 +445,7 @@ class RemoteSession(
                     // restart, NAT reset). End this session so the Activity
                     // can reconnect.
                     if (lastVideoNs > 0 && System.nanoTime() - lastVideoNs > 3_000_000_000L) {
-                        throw java.io.IOException("no video for 3 s")
+                        throw java.io.IOException("No video from the laptop for 3 seconds. Check the Wi-Fi connection.")
                     }
                     continue
                 }
