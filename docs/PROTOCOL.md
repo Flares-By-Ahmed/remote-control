@@ -62,6 +62,8 @@ Receiver replay protection: a 4096-packet sliding window rejects duplicate and o
 | 0x23 | ROTATE_CODE_RESULT | host -> phone | `<utf8 new code>` (26 base32 characters) |
 | 0x24 | MONITORS | phone -> host | empty = ask for the list; `<u8 index>` = share that monitor |
 | 0x25 | MONITORS_RESULT | host -> phone | `<u8 current, u8 count, count x (u16 width, u16 height, u8 flags)>` |
+| 0x26 | POWER | phone -> host | `<u8 action>`: 1 lock, 2 sign out, 3 sleep, 4 restart |
+| 0x27 | POWER_RESULT | host -> phone | `<u8 action, u8 status>`: 0 ok, 1 not supported, 2 failed |
 
 ### Monitors (#64)
 
@@ -84,6 +86,14 @@ monitor, and answers with `MONITORS_RESULT` (same list, new `current`) and a
 keyframe at the new size. A bad index leaves the current monitor in place and
 the reply has the old `current`. The phone reconfigures its decoder for the
 width and height of the keyframe.
+
+### Power actions (#50)
+
+`POWER` asks the laptop to lock, sign out, sleep or restart. The host runs the
+action off the network thread and answers `POWER_RESULT` with the same action
+and a status: 0 = done, 1 = not supported on this system, 2 = failed. Windows
+runs all four actions. Other systems answer 1. Shutdown and power on are not
+in this message.
 
 ### Handshake
 

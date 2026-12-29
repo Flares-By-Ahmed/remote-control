@@ -43,6 +43,8 @@ class RemoteSession(
         /** Reply to requestRotateCode(): the new pairing code. */
         fun onRotateCodeResult(newCode: String)
 
+        /** Reply to requestPower(): status 0 = ok, 1 = not supported, 2 = failed. */
+        fun onPowerResult(action: Int, status: Int)
         /** Reply to requestMonitors() or selectMonitor(): current index and list. */
         fun onMonitors(current: Int, monitors: List<MonitorInfo>)
 
@@ -159,6 +161,8 @@ class RemoteSession(
 
     @Volatile
     private var pendingRotateCode = false
+    @Volatile
+    private var pendingPower: Int? = null
     // Monitors (#64): set by the UI thread, sent by the input thread.
     @Volatile
     private var pendingMonitorsList = false
@@ -235,6 +239,12 @@ class RemoteSession(
      *  Called from the UI thread: queued for the input thread. */
     fun requestRotateCode() {
         pendingRotateCode = true
+    }
+
+    /** Ask the laptop to lock, sign out, sleep or restart. The reply comes to
+     *  onPowerResult(). Called from the UI thread: queued for the input thread. */
+    fun requestPower(action: Int) {
+        pendingPower = action
     }
 
     /** Ask the host for its monitor list. The reply comes to onMonitors().
@@ -515,6 +525,13 @@ class RemoteSession(
                 } catch (_: Exception) {
                 }
             }
+            T_POWER_RESULT -> {
+                try {
+                    val (action, status) = unpackPowerResult(payload)
+                    listener.onPowerResult(action, status)
+                } catch (_: Exception) {
+                }
+            }
             T_MONITORS_RESULT -> {
                 try {
                     val (current, monitors) = unpackMonitorsResult(payload)
@@ -702,6 +719,14 @@ class RemoteSession(
                 pendingRotateCode = false
                 try {
                     sendRaw(c2h.seal(T_ROTATE_CODE, ByteArray(0)))
+                } catch (_: Exception) {
+                }
+            }
+            val power = pendingPower
+            if (power != null) {
+                pendingPower = null
+                try {
+                    sendRaw(c2h.seal(T_POWER, packPower(power)))
                 } catch (_: Exception) {
                 }
             }

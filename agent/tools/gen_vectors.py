@@ -38,6 +38,8 @@ from remotecontrol.protocol import (  # noqa: E402
     fragment_frame,
     pack_clipboard_data,
     pack_idle,
+    pack_power,
+    pack_power_result,
     pack_monitors_result,
     unpack_monitors_result,
     pack_wake,
@@ -127,6 +129,9 @@ def main() -> int:
         "input_close": inputs["input_close"].hex(),
         "idle_idle": pack_idle(True).hex(),
         "idle_active": pack_idle(False).hex(),
+        "power_lock": pack_power(1).hex(),
+        "power_result_ok": pack_power_result(1, 0).hex(),
+        "power_result_not_supported": pack_power_result(4, 1).hex(),
         "monitors_select": bytes([1]).hex(),
         "monitors_result": pack_monitors_result(
             0, [(1920, 1080, True), (2560, 1440, False)]

@@ -311,6 +311,14 @@ class SessionActivity : Activity() {
                     .show()
             }
         }
+        // Power menu (#50): lock, sign out, sleep, restart. Each asks to confirm.
+        findViewById<Button>(R.id.powerButton).setOnClickListener {
+            if (!connected) {
+                Toast.makeText(this, "Not connected yet.", Toast.LENGTH_SHORT).show()
+            } else {
+                showPowerMenu()
+            }
+        }
         // Share screen (#64): list the laptop monitors and pick one.
         findViewById<Button>(R.id.shareScreenButton).setOnClickListener {
             if (!connected) {
@@ -506,6 +514,34 @@ class SessionActivity : Activity() {
         }
     }
 
+    /** Power menu (#50): pick an action, confirm it, then send it. */
+    private fun showPowerMenu() {
+        val actions = intArrayOf(POWER_LOCK, POWER_SIGNOUT, POWER_SLEEP, POWER_RESTART)
+        val labels = arrayOf("Lock", "Sign out", "Sleep", "Restart")
+        AlertDialog.Builder(this)
+            .setTitle("Laptop power")
+            .setItems(labels) { _, which ->
+                val action = actions[which]
+                val warning = when (action) {
+                    POWER_SIGNOUT -> "This closes all programs and signs out of Windows."
+                    POWER_RESTART -> "This closes all programs and restarts the laptop."
+                    POWER_SLEEP -> "The laptop goes to sleep. It may drop the connection."
+                    else -> "The laptop screen locks."
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("${labels[which]} the laptop?")
+                    .setMessage(warning)
+                    .setPositiveButton(labels[which]) { _, _ ->
+                        session.requestPower(action)
+                        Toast.makeText(this, "Sending ${labels[which].lowercase()}...", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     /** True while a "Screens" tap waits for the monitor list. */
     private var monitorPickerPending = false
 
@@ -551,6 +587,25 @@ class SessionActivity : Activity() {
                 val note = if (text.isEmpty()) "Laptop clipboard is empty."
                 else "Laptop clipboard copied to the phone (${text.length} characters)."
                 Toast.makeText(this@SessionActivity, note, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        override fun onPowerResult(action: Int, status: Int) {
+            mainHandler.post {
+                if (destroyed) return@post
+                val name = when (action) {
+                    POWER_LOCK -> "Lock"
+                    POWER_SIGNOUT -> "Sign out"
+                    POWER_SLEEP -> "Sleep"
+                    POWER_RESTART -> "Restart"
+                    else -> "Power action"
+                }
+                val note = when (status) {
+                    POWER_OK -> "$name sent to the laptop."
+                    POWER_NOT_SUPPORTED -> "$name is not supported on the laptop's system."
+                    else -> "$name failed on the laptop."
+                }
+                Toast.makeText(this@SessionActivity, note, Toast.LENGTH_LONG).show()
             }
         }
 
