@@ -256,6 +256,8 @@ class Host:
         self._clip_q: "queue.Queue" = queue.Queue(maxsize=64)
         # Power actions (#50) run off the network thread; they can take time.
         self._power_q: "queue.Queue" = queue.Queue(maxsize=8)
+        # Newest grabbed frame from the capture thread: (frame, cap_t0, cap_t1).
+        self._capture_q: "queue.Queue" = queue.Queue(maxsize=1)
         self._deduper = InputDeduper()
         self._stop = threading.Event()
         self._threads = []
@@ -295,6 +297,7 @@ class Host:
         self._threads = [
             threading.Thread(target=self._net_loop, name="rc-net", daemon=True),
             threading.Thread(target=self._video_loop, name="rc-video", daemon=True),
+            threading.Thread(target=self._capture_loop, name="rc-capture", daemon=True),
             threading.Thread(target=self._input_loop, name="rc-input", daemon=True),
             threading.Thread(target=self._clipboard_loop, name="rc-clip", daemon=True),
             threading.Thread(target=self._power_loop, name="rc-power", daemon=True),
@@ -375,7 +378,8 @@ class Host:
         except OSError:
             pass
         self.encoder.close()
-        self.capture.close()
+        if self.capture is not None:
+            self.capture.close()
         self.injector.close()
 
     def pairing_info(self) -> dict:
@@ -824,6 +828,86 @@ class Host:
             if key:
                 self.keyframes_sent += 1
 
+    def _capture_loop(self) -> None:
+        """Grab frames in their own thread, so capture and encode overlap."""
+        timer = capture_fps_timer(self.cfg.fps)
+        while not self._stop.is_set():
+            next(timer)
+            with self._state_lock:
+                has_client = self.client_addr is not None
+            if not has_client or self._idle or self._paused:
+                time.sleep(0.005)
+                continue
+            cap_t0 = time.monotonic_ns()
+            try:
+                frame = self.capture.grab()
+            except Exception as exc:
+                if self._stop.is_set():
+                    break
+                # A capture error (for example DXGI access lost) must not
+                # end the host. Rebuild the capture and keep serving.
+                self._restart_capture(exc)
+                continue
+            cap_t1 = time.monotonic_ns()
+            # Keep only the newest frame: if the encoder is behind, drop the
+            # older frame instead of queueing latency.
+            try:
+                self._capture_q.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self._capture_q.put_nowait((frame, cap_t0, cap_t1))
+            except queue.Full:
+                pass
+
+    def _restart_capture(self, exc: Exception) -> None:
+        """Build a new capture source after an error, keeping the stream size."""
+        if self.cfg.verbose:
+            print(f"[host] capture error: {exc!r}; restarting capture", flush=True)
+        old, self.capture = self.capture, None
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                pass
+        candidates = [
+            (self.cfg.capture, self.cfg.monitor),
+            ("auto", 0),
+            ("mss", self.cfg.monitor),
+            ("mss", 0),
+            ("synthetic", 0),
+        ]
+        while not self._stop.is_set():
+            for backend, monitor in candidates:
+                if monitor < 0:
+                    continue
+                try:
+                    cap = create_capture(backend, self.width, self.height, monitor)
+                except Exception:
+                    continue
+                if cap.width != self.width or cap.height != self.height:
+                    try:
+                        cap.close()
+                    except Exception:
+                        pass
+                    continue
+                self.capture = cap
+                if self.cfg.verbose:
+                    print(
+                        f"[host] capture restarted with {backend} monitor {monitor}",
+                        flush=True,
+                    )
+                return
+            time.sleep(0.5)
+
+    def _drain_capture_q(self) -> None:
+        """Drop a stale grabbed frame (no client, idle or paused)."""
+        while True:
+            try:
+                self._capture_q.get_nowait()
+            except queue.Empty:
+                return
+
     def _video_loop(self) -> None:
         timer = capture_fps_timer(self.cfg.fps)
         window_start = time.monotonic()
@@ -843,12 +927,14 @@ class Host:
                 self._close_session()
                 has_client = False
             if not has_client:
+                self._drain_capture_q()
                 time.sleep(0.005)
                 continue
             if self._idle or self._paused:
                 # Idle streaming (no input from the phone) or pause control
                 # from the tray: do not capture or encode. Input or resume
                 # sends a keyframe.
+                self._drain_capture_q()
                 time.sleep(0.005)
                 continue
 
@@ -866,9 +952,10 @@ class Host:
                     continue
                 self._last_frame_at = now
 
-            cap_t0 = time.monotonic_ns()
-            frame = self.capture.grab()
-            cap_t1 = time.monotonic_ns()
+            try:
+                frame, cap_t0, cap_t1 = self._capture_q.get(timeout=0.5)
+            except queue.Empty:
+                continue
 
             with self._keyframe_lock:
                 want_key = self._keyframe_wanted

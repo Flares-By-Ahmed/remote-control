@@ -58,7 +58,13 @@ def _set_keep_awake(enable: bool) -> bool:
 
     ES_CONTINUOUS = 0x80000000
     ES_SYSTEM_REQUIRED = 0x00000001
-    flags = (ES_CONTINUOUS | ES_SYSTEM_REQUIRED) if enable else ES_CONTINUOUS
+    # Also keep the display on, so the screen does not blank and break capture.
+    ES_DISPLAY_REQUIRED = 0x00000002
+    flags = (
+        (ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
+        if enable
+        else ES_CONTINUOUS
+    )
     return bool(ctypes.windll.kernel32.SetThreadExecutionState(flags))
 
 
@@ -153,8 +159,22 @@ def cmd_host(args) -> int:
     try:
         host = Host(cfg)
     except MonitorError as exc:
-        print(f"[host] bad --monitor: {exc}", flush=True)
-        return 2
+        # With automatic capture, a missing second monitor must not stop
+        # the host: share the main monitor instead.
+        if args.monitor != 0 and cfg.capture == "auto":
+            print(
+                f"[host] monitor {args.monitor} is not there ({exc}); using monitor 0",
+                flush=True,
+            )
+            cfg.monitor = 0
+            try:
+                host = Host(cfg)
+            except MonitorError as exc2:
+                print(f"[host] bad --monitor: {exc2}", flush=True)
+                return 2
+        else:
+            print(f"[host] bad --monitor: {exc}", flush=True)
+            return 2
     info = host.pairing_info()
     print("PAIRING", json.dumps(info), flush=True)
     # Windows tray icon (#57): state, pause, open log, restart, stop.
@@ -478,8 +498,42 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+class _TimestampedStream:
+    """Write each output line with a date and time prefix, for the log files."""
+
+    def __init__(self, stream):
+        self._stream = stream
+        self._at_line_start = True
+
+    def write(self, text: str) -> int:
+        if not text:
+            return 0
+        parts = text.split("\n")
+        out = []
+        for i, part in enumerate(parts):
+            if i > 0:
+                out.append("\n")
+                self._at_line_start = True
+            if part and self._at_line_start:
+                out.append(time.strftime("[%Y-%m-%d %H:%M:%S] "))
+                self._at_line_start = False
+            out.append(part)
+        self._stream.write("".join(out))
+        return len(text)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def isatty(self) -> bool:
+        return False
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    if args.cmd in ("host", "helper", "relay") and not isinstance(
+        sys.stdout, _TimestampedStream
+    ):
+        sys.stdout = _TimestampedStream(sys.stdout)
     return args.func(args)
 
 

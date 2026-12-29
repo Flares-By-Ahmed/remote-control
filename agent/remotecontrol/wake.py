@@ -96,11 +96,7 @@ class HostLock:
 
 
 def _host_start_command() -> list:
-    """Same command as scripts/start_host.cmd, with mss capture.
-
-    dxcam (DXGI) can start and then crash on some Windows PCs, so the host
-    started by the helper uses the mss backend.
-    """
+    """Same command as scripts/start_host.cmd."""
     agent_dir = Path(__file__).resolve().parent.parent
     root = agent_dir.parent
     venv_py = root / ".venv" / "Scripts" / "python.exe"
@@ -108,7 +104,7 @@ def _host_start_command() -> list:
     return [
         exe, "-u", "-m", "remotecontrol", "host",
         "--bind", "0.0.0.0", "--port", "47800", "--fps", "60",
-        "--capture", "mss", "--injector", "win",
+        "--capture", "auto", "--injector", "win", "--monitor", "0",
     ]
 
 
