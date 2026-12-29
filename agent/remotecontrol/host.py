@@ -13,7 +13,7 @@ import warnings
 from dataclasses import dataclass, field
 from typing import Optional
 
-from .capture import CaptureSource, capture_fps_timer, create_capture
+from .capture import CaptureSource, capture_fps_timer, create_capture, list_monitors
 from .clipboard import ClipboardError, create_clipboard
 from .crypto import (
     DIR_C2H,
@@ -63,6 +63,8 @@ from .protocol import (
     T_QUALITY,
     T_POWER,
     T_POWER_RESULT,
+    T_MONITORS,
+    T_MONITORS_RESULT,
     T_ROTATE_CODE,
     T_ROTATE_CODE_RESULT,
     WAKE_HELPER_PORT,
@@ -73,6 +75,7 @@ from .protocol import (
     pack_clipboard_data,
     pack_header,
     pack_power_result,
+    pack_monitors_result,
     pack_private,
     truncate_utf8,
     unpack_header,
@@ -225,6 +228,9 @@ class Host:
         self._bitrate = self.cfg.bitrate
         self._quality_fps = self.cfg.fps
         self._pending_quality: Optional[tuple] = None
+        # Shared monitor (#64): picked from the phone or by --monitor.
+        self._monitor = self.cfg.monitor
+        self._pending_monitor: Optional[int] = None
         self._last_frame_at = 0.0
         self.injector: Injector = create_injector(
             self.cfg.injector, self.width, self.height, self.capture.left, self.capture.top
@@ -239,6 +245,9 @@ class Host:
         self.h2c: Optional[SecureChannel] = None
         self._keyframe_lock = threading.Lock()
         self._keyframe_wanted = True
+        # Guards self.injector: the input thread must not use an injector
+        # after a monitor switch closes it (#64).
+        self._injector_lock = threading.Lock()
         self._cursor = (0, 0)
         # Tray "pause control": frames and input injection hold until resumed.
         self._paused = False
@@ -686,6 +695,13 @@ class Host:
                     self._power_q.put_nowait(action)
                 except queue.Full:
                     self._send_control(T_POWER_RESULT, pack_power_result(action, 2))
+        elif t == T_MONITORS:
+            if len(payload) == 0:
+                self._send_monitors_result()
+            elif len(payload) == 1:
+                # Picked by the phone: the video thread switches the capture
+                # and answers with the new list.
+                self._pending_monitor = payload[0]
         # Unknown types are ignored.
 
     # -- input injection ---------------------------------------------------
@@ -699,7 +715,8 @@ class Host:
                 # Paused from the tray: drop input until resume.
                 continue
             try:
-                self.injector.apply(event)
+                with self._injector_lock:
+                    self.injector.apply(event)
                 self.inputs_applied += 1
                 self._count_input(event)
             except Exception as exc:
@@ -835,6 +852,11 @@ class Host:
             if self._pending_quality is not None:
                 self._apply_quality(*self._pending_quality)
                 self._pending_quality = None
+            pending_monitor = self._pending_monitor
+            if pending_monitor is not None:
+                # Clear first so a pick made during the switch is not lost.
+                self._pending_monitor = None
+                self._apply_monitor(pending_monitor)
             if self._quality_fps < self.cfg.fps:
                 now = time.monotonic()
                 if now - self._last_frame_at < 1.0 / self._quality_fps - 0.003:
@@ -891,6 +913,61 @@ class Host:
             self._keyframe_wanted = True
         if self.cfg.verbose:
             print(f"[host] quality set: {fps} fps, {bitrate // 1000} kbps", flush=True)
+
+    def _send_monitors_result(self) -> None:
+        mons = list_monitors(self.cfg.capture, self.cfg.width, self.cfg.height)
+        current = self._monitor if 0 <= self._monitor < len(mons) else 0
+        payload = pack_monitors_result(
+            current,
+            [(m["width"], m["height"], m["primary"]) for m in mons],
+        )
+        self._send_control(T_MONITORS_RESULT, payload)
+
+    def _apply_monitor(self, index: int) -> None:
+        """Share another monitor: new capture, encoder, injector and a keyframe."""
+        try:
+            new_cap = create_capture(
+                self.cfg.capture, self.cfg.width, self.cfg.height, index
+            )
+        except Exception as exc:
+            if self.cfg.verbose:
+                print(f"[host] monitor change failed: {exc!r}", flush=True)
+            self._send_monitors_result()
+            return
+        old_cap, old_enc, old_inj = self.capture, self.encoder, self.injector
+        try:
+            new_enc = H264Encoder(
+                new_cap.width, new_cap.height, self.cfg.fps, self._bitrate,
+                encoder=old_enc.name,
+            )
+            new_inj = create_injector(
+                self.cfg.injector, new_cap.width, new_cap.height,
+                new_cap.left, new_cap.top,
+            )
+        except Exception as exc:
+            new_cap.close()
+            if self.cfg.verbose:
+                print(f"[host] monitor change failed: {exc!r}", flush=True)
+            self._send_monitors_result()
+            return
+        self.capture, self.encoder = new_cap, new_enc
+        self.width, self.height = new_cap.width, new_cap.height
+        self._monitor = index
+        # Swap and close the old injector under the lock, so the input
+        # thread cannot call apply() on it after close().
+        with self._injector_lock:
+            self.injector = new_inj
+            old_inj.close()
+        old_enc.close()
+        old_cap.close()
+        with self._keyframe_lock:
+            self._keyframe_wanted = True
+        if self.cfg.verbose:
+            print(
+                f"[host] monitor set: {index} ({self.width}x{self.height})",
+                flush=True,
+            )
+        self._send_monitors_result()
 
     def stats_snapshot(self) -> dict:
         with self.stats_lock:

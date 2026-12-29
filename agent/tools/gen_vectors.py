@@ -40,6 +40,8 @@ from remotecontrol.protocol import (  # noqa: E402
     pack_idle,
     pack_power,
     pack_power_result,
+    pack_monitors_result,
+    unpack_monitors_result,
     pack_wake,
     pack_wake_ack,
 )
@@ -130,6 +132,10 @@ def main() -> int:
         "power_lock": pack_power(1).hex(),
         "power_result_ok": pack_power_result(1, 0).hex(),
         "power_result_not_supported": pack_power_result(4, 1).hex(),
+        "monitors_select": bytes([1]).hex(),
+        "monitors_result": pack_monitors_result(
+            0, [(1920, 1080, True), (2560, 1440, False)]
+        ).hex(),
         "clipboard_set": encode_clipboard_text("hi \u2713").hex(),
         "clipboard_data_ok": pack_clipboard_data(0, "laptop text \u2713").hex(),
         "clipboard_data_error": pack_clipboard_data(1, "").hex(),

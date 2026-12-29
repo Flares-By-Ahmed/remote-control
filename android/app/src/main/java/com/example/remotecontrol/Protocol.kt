@@ -78,6 +78,8 @@ const val T_ROTATE_CODE = 0x22
 const val T_ROTATE_CODE_RESULT = 0x23
 const val T_POWER = 0x26
 const val T_POWER_RESULT = 0x27
+const val T_MONITORS = 0x24
+const val T_MONITORS_RESULT = 0x25
 
 const val WAKE_NONCE_SIZE = 16
 const val WAKE_STATE_RUNNING = 0
@@ -430,6 +432,45 @@ fun packPowerResult(action: Int, status: Int): ByteArray {
 fun unpackPowerResult(payload: ByteArray): Pair<Int, Int> {
     if (payload.size != 2) throw ProtocolException("bad power result payload size")
     return (payload[0].toInt() and 0xFF) to (payload[1].toInt() and 0xFF)
+}
+
+// Monitors (#64) -------------------------------------------------------------
+
+const val MONITOR_FLAG_PRIMARY = 0x01
+
+/** One monitor from T_MONITORS_RESULT. */
+data class MonitorInfo(
+    val index: Int,
+    val width: Int,
+    val height: Int,
+    val primary: Boolean,
+)
+
+/** T_MONITORS payload to pick a monitor. Empty payload asks for the list. */
+fun packMonitorSelect(index: Int): ByteArray {
+    require(index in 0..255) { "monitor index out of range" }
+    return byteArrayOf(index.toByte())
+}
+
+/** Return (current, monitors) from a T_MONITORS_RESULT payload. Mirrors unpack_monitors_result. */
+fun unpackMonitorsResult(payload: ByteArray): Pair<Int, List<MonitorInfo>> {
+    if (payload.size < 2) throw ProtocolException("short monitors payload")
+    val current = payload[0].toInt() and 0xFF
+    val count = payload[1].toInt() and 0xFF
+    if (payload.size != 2 + count * 5) throw ProtocolException("bad monitors payload size")
+    val list = ArrayList<MonitorInfo>(count)
+    for (i in 0 until count) {
+        val off = 2 + i * 5
+        list.add(
+            MonitorInfo(
+                i,
+                u16(payload, off),
+                u16(payload, off + 2),
+                (payload[off + 4].toInt() and MONITOR_FLAG_PRIMARY) != 0,
+            )
+        )
+    }
+    return current to list
 }
 
 // Wake packets ---------------------------------------------------------------

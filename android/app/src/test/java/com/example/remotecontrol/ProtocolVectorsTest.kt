@@ -36,6 +36,17 @@ class ProtocolVectorsTest {
     private val wakeState = props.getProperty("wake_state").toInt()
 
     @Test
+    fun monitorVectorsMatchPython() {
+        val raw = hex("monitors_result")
+        val (current, monitors) = unpackMonitorsResult(raw)
+        assertEquals(0, current)
+        assertEquals(2, monitors.size)
+        assertEquals(MonitorInfo(0, 1920, 1080, true), monitors[0])
+        assertEquals(MonitorInfo(1, 2560, 1440, false), monitors[1])
+        assertEquals(hexString("monitors_select"), packMonitorSelect(1).toHex())
+    }
+
+    @Test
     fun powerVectorsMatchPython() {
         assertEquals(hexString("power_lock"), packPower(POWER_LOCK).toHex())
         assertEquals(hexString("power_result_ok"), packPowerResult(POWER_LOCK, POWER_OK).toHex())

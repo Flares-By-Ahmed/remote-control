@@ -60,8 +60,32 @@ Receiver replay protection: a 4096-packet sliding window rejects duplicate and o
 | 0x21 | WAKE_ACK | wake helper -> phone | `<16-byte nonce, u8 state, u8 reserved>` (18 bytes) |
 | 0x22 | ROTATE_CODE | phone -> host | empty; ask the host to rotate the pairing code |
 | 0x23 | ROTATE_CODE_RESULT | host -> phone | `<utf8 new code>` (26 base32 characters) |
+| 0x24 | MONITORS | phone -> host | empty = ask for the list; `<u8 index>` = share that monitor |
+| 0x25 | MONITORS_RESULT | host -> phone | `<u8 current, u8 count, count x (u16 width, u16 height, u8 flags)>` |
 | 0x26 | POWER | phone -> host | `<u8 action>`: 1 lock, 2 sign out, 3 sleep, 4 restart |
 | 0x27 | POWER_RESULT | host -> phone | `<u8 action, u8 status>`: 0 ok, 1 not supported, 2 failed |
+
+### Monitors (#64)
+
+The phone asks for the laptop's monitors with `MONITORS` (empty payload). The
+host answers with `MONITORS_RESULT`:
+
+```
+offset size field
+0      1    current     index of the shared monitor
+1      1    count       number of monitors (1..255)
+2      ...  count x (u16 width, u16 height, u8 flags)
+```
+
+The index is the place in the list, from 0. Flag bit 0 (`0x01`) marks the main
+screen. The list is 7 bytes per monitor, so a full list fits in one datagram.
+
+To share another monitor, the phone sends `MONITORS` with one byte: the index.
+The host checks the index, restarts capture, encoder and pointer mapping on that
+monitor, and answers with `MONITORS_RESULT` (same list, new `current`) and a
+keyframe at the new size. A bad index leaves the current monitor in place and
+the reply has the old `current`. The phone reconfigures its decoder for the
+width and height of the keyframe.
 
 ### Power actions (#50)
 
