@@ -33,6 +33,8 @@ from .protocol import (
     T_PING,
     T_PONG,
     T_QUALITY,
+    T_POWER,
+    T_POWER_RESULT,
     T_ROTATE_CODE,
     T_ROTATE_CODE_RESULT,
     T_STATS,
@@ -42,7 +44,9 @@ from .protocol import (
     SecureChannel,
     encode_clipboard_text,
     pack_idle,
+    pack_power,
     unpack_clipboard_data,
+    unpack_power_result,
     unpack_header,
 )
 from .relay import encode_control, parse_control
@@ -154,6 +158,8 @@ class PhoneClient:
         self.last_pong_rtt_ms = 0.0
         self.latest_frame = None
         self.rotated_code = None
+        # Power action replies (#50): [(action, status), ...].
+        self.power_results: List[tuple] = []
         self._run_start = 0.0
         self._run_frames = 0
 
@@ -322,6 +328,11 @@ class PhoneClient:
         self.rotated_code = None
         self.sock.sendto(self.c2h.seal(T_ROTATE_CODE, b""), self.host_addr)
 
+    def send_power(self, action: int) -> None:
+        """Ask the host to lock, sign out, sleep or restart. The answer lands
+        in ``power_results`` after ``poll()``."""
+        self.sock.sendto(self.c2h.seal(T_POWER, pack_power(action)), self.host_addr)
+
     def send_clipboard(self, text: str) -> int:
         """Put text on the laptop clipboard. Returns bytes sent (<= 8192)."""
         payload = encode_clipboard_text(text)
@@ -430,6 +441,11 @@ class PhoneClient:
                 self.cursor_updates += 1
             elif t == T_ROTATE_CODE_RESULT:
                 self.rotated_code = payload.decode("utf-8", "replace")
+            elif t == T_POWER_RESULT:
+                try:
+                    self.power_results.append(unpack_power_result(payload))
+                except ProtocolError:
+                    pass
             elif t == T_CLIPBOARD_DATA:
                 try:
                     self.clipboard_replies.append(unpack_clipboard_data(payload))

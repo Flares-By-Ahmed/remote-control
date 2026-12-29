@@ -25,6 +25,7 @@ from .crypto import (
 )
 from .beacon import BEACON_PORT, format_beacon, lan_mac
 from .pairing import load_or_create_pairing, read_pairing, rotate_code
+from .power import run_power
 from .private_mode import PrivateMode
 from .encoder import H264Encoder
 from .injector import Injector, create_injector
@@ -60,6 +61,8 @@ from .protocol import (
     T_PONG,
     T_PRIVATE,
     T_QUALITY,
+    T_POWER,
+    T_POWER_RESULT,
     T_ROTATE_CODE,
     T_ROTATE_CODE_RESULT,
     WAKE_HELPER_PORT,
@@ -69,10 +72,12 @@ from .protocol import (
     fragment_frame,
     pack_clipboard_data,
     pack_header,
+    pack_power_result,
     pack_private,
     truncate_utf8,
     unpack_header,
     unpack_idle,
+    unpack_power,
     unpack_private,
 )
 from .relay import encode_control, parse_control
@@ -240,6 +245,8 @@ class Host:
 
         self._input_q: "queue.Queue" = queue.Queue(maxsize=2048)
         self._clip_q: "queue.Queue" = queue.Queue(maxsize=64)
+        # Power actions (#50) run off the network thread; they can take time.
+        self._power_q: "queue.Queue" = queue.Queue(maxsize=8)
         self._deduper = InputDeduper()
         self._stop = threading.Event()
         self._threads = []
@@ -281,6 +288,7 @@ class Host:
             threading.Thread(target=self._video_loop, name="rc-video", daemon=True),
             threading.Thread(target=self._input_loop, name="rc-input", daemon=True),
             threading.Thread(target=self._clipboard_loop, name="rc-clip", daemon=True),
+            threading.Thread(target=self._power_loop, name="rc-power", daemon=True),
         ]
         if self.relay_addr is not None:
             self._threads.append(
@@ -668,6 +676,16 @@ class Host:
         elif t == T_ROTATE_CODE:
             new_code = self.rotate_pairing_code()
             self._send_control(T_ROTATE_CODE_RESULT, new_code.encode("utf-8"))
+        elif t == T_POWER:
+            try:
+                action = unpack_power(payload)
+            except ProtocolError:
+                action = None
+            if action is not None:
+                try:
+                    self._power_q.put_nowait(action)
+                except queue.Full:
+                    self._send_control(T_POWER_RESULT, pack_power_result(action, 2))
         # Unknown types are ignored.
 
     # -- input injection ---------------------------------------------------
@@ -744,6 +762,21 @@ class Host:
                     if self.cfg.verbose:
                         print(f"[host] clipboard get failed: {exc}", flush=True)
                 self._send_control(T_CLIPBOARD_DATA, payload)
+
+    # -- power actions (#50) ------------------------------------------------
+    def _power_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                action = self._power_q.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            status = run_power(action)
+            if self.cfg.verbose:
+                print(f"[host] power action {action}: status {status}", flush=True)
+            try:
+                self._send_control(T_POWER_RESULT, pack_power_result(action, status))
+            except OSError:
+                pass
 
     # -- video pipeline ----------------------------------------------------
     def _take_frame(self, frame_id: int, capture_ns: int, encode_ns: int, data: bytes, key: bool) -> None:

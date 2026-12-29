@@ -43,6 +43,9 @@ class RemoteSession(
         /** Reply to requestRotateCode(): the new pairing code. */
         fun onRotateCodeResult(newCode: String)
 
+        /** Reply to requestPower(): status 0 = ok, 1 = not supported, 2 = failed. */
+        fun onPowerResult(action: Int, status: Int)
+
         /** retryable=false means the pair was rejected (bad code/host id): do
          *  not retry, because every failed HELLO counts toward the host's
          *  lockout after 10 failures in 60 s. */
@@ -156,6 +159,8 @@ class RemoteSession(
 
     @Volatile
     private var pendingRotateCode = false
+    @Volatile
+    private var pendingPower: Int? = null
 
     private class PendingInput(
         val payload: ByteArray,
@@ -227,6 +232,12 @@ class RemoteSession(
      *  Called from the UI thread: queued for the input thread. */
     fun requestRotateCode() {
         pendingRotateCode = true
+    }
+
+    /** Ask the laptop to lock, sign out, sleep or restart. The reply comes to
+     *  onPowerResult(). Called from the UI thread: queued for the input thread. */
+    fun requestPower(action: Int) {
+        pendingPower = action
     }
 
     /** Ask the host for a new video fps and bitrate (bits/s).
@@ -495,6 +506,13 @@ class RemoteSession(
                 } catch (_: Exception) {
                 }
             }
+            T_POWER_RESULT -> {
+                try {
+                    val (action, status) = unpackPowerResult(payload)
+                    listener.onPowerResult(action, status)
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
@@ -665,6 +683,14 @@ class RemoteSession(
                 pendingRotateCode = false
                 try {
                     sendRaw(c2h.seal(T_ROTATE_CODE, ByteArray(0)))
+                } catch (_: Exception) {
+                }
+            }
+            val power = pendingPower
+            if (power != null) {
+                pendingPower = null
+                try {
+                    sendRaw(c2h.seal(T_POWER, packPower(power)))
                 } catch (_: Exception) {
                 }
             }

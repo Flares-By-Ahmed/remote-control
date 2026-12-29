@@ -36,6 +36,20 @@ class ProtocolVectorsTest {
     private val wakeState = props.getProperty("wake_state").toInt()
 
     @Test
+    fun powerVectorsMatchPython() {
+        assertEquals(hexString("power_lock"), packPower(POWER_LOCK).toHex())
+        assertEquals(hexString("power_result_ok"), packPowerResult(POWER_LOCK, POWER_OK).toHex())
+        assertEquals(
+            hexString("power_result_not_supported"),
+            packPowerResult(POWER_RESTART, POWER_NOT_SUPPORTED).toHex(),
+        )
+        assertEquals(
+            POWER_RESTART to POWER_NOT_SUPPORTED,
+            unpackPowerResult(hex("power_result_not_supported")),
+        )
+    }
+
+    @Test
     fun wakeKeysMatchPython() {
         assertEquals(hexString("key_wake_c2h"), Crypto.hkdfWake(master, wakeSession, DIR_C2H).toHex())
         assertEquals(hexString("key_wake_h2c"), Crypto.hkdfWake(master, wakeSession, DIR_H2C).toHex())
