@@ -545,6 +545,14 @@ class SessionActivity : Activity() {
         override fun onRotateCodeResult(newCode: String) {
             mainHandler.post {
                 if (destroyed) return@post
+                // #94: keep the saved laptop in step with the new code, so the
+                // next connect and the next app start still pair.
+                code = newCode
+                try {
+                    val key = hostId.ifBlank { "$host:$port" }
+                    PairingStore.updateCode(this@SessionActivity, key, newCode)
+                } catch (_: Exception) {
+                }
                 AlertDialog.Builder(this@SessionActivity)
                     .setTitle("New pairing code")
                     .setMessage("The laptop now uses this code. Write it down; the old code no longer works.\n\n$newCode")
